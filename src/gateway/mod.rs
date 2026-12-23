@@ -43,6 +43,10 @@ impl GatewayClient {
             HeaderName::from_static("x-eay-source"),
             HeaderValue::from_static("eay-code"),
         );
+        headers.insert(
+            HeaderName::from_static("x-eay-app"),
+            HeaderValue::from_static("eay-code"),
+        );
         if !self.admin_token.trim().is_empty() {
             if let Ok(val) = HeaderValue::from_str(self.admin_token.trim()) {
                 headers.insert(HeaderName::from_static("x-admin-token"), val);
