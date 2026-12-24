@@ -1,71 +1,64 @@
 # eay-code
 
-**Multi-Provider Terminal Coding Agent (CLI & TUI)** powered by [`eay-gateway`](https://github.com/nannndev/eay-gateway).
+**A native coding IDE with the original Claude Code and Codex built in**, made in Rust with [eayui](https://github.com/Eay-Core/eayui). Other models are available through [eay-core](https://github.com/Eay-Core/eay-core).
 
-Code, refactor, run builds/tests, inspect git diffs, approve tool calls, and orchestrate specialist agents directly from your terminal — using **any model, OAuth subscription, API key, agent, team, skill, or MCP server** routed by your local `eay-gateway`.
+> **Status:** the desktop IDE is planned and not built yet. What works today is the terminal app and the headless mode, both of which need a running eay-core. See the [roadmap](docs/roadmap.md).
 
----
-
-## Why `eay-code`?
-
-Most terminal coding agents lock you into a single AI vendor. `eay-code` talks to your local **`eay-gateway`** daemon, giving you:
-
-- **Switch models mid-session**: Jump from `anthropic/claude-sonnet` to `openai/gpt-5`, `gemini-2.5-pro`, `ollama/qwen2.5-coder`, `auto/coding`, or `agent/builder` without losing conversation memory.
-- **Synced with `eay-workspace`**: Projects, sessions (`x-eay-session-id`), saved agents, team rosters, skills (`skills.sh`), and MCP servers live in `eay-gateway`, so you can start a task in the terminal and inspect it in the browser (or vice versa).
-- **Safe Built-In Project Tools**: Uses `eay-gateway`'s confined 10-tool `eay_project` runtime (`read_file`, `write_file`, `edit_file`, `find_files`, `grep`, `git_status`, `move_file`, `delete_file`, `run_command`) with interactive terminal approval prompts.
-- **Native Single Binary**: Built in **Rust** (`ratatui` + `tokio` + `clap`) — instant `<15ms` startup, ~10 MB footprint, zero Node/Python runtime needed.
-
----
-
-## Architecture Overview
+## Where it is going
 
 ```text
-┌───────────────────────────────────────────────────────────┐
-│                      eay-code (TUI/CLI)                   │
-│  Streaming Markdown · Tool Cards · Diffs · Approval Modal │
-└────────────────────────────┬──────────────────────────────┘
-                             │ HTTP + SSE (/v1/chat/completions, /gateway/events)
-                             ▼
-┌───────────────────────────────────────────────────────────┐
-│                     eay-gateway (v0.7+)                   │
-│  Multi-Provider Router · Agents & Teams · Skills · MCP    │
-│  eay_project (10 file/git/shell tools) · Approvals · DB   │
-└────────────────────────────┬──────────────────────────────┘
-                             │
-         ┌───────────────────┼───────────────────┐
-         ▼                   ▼                   ▼
-   Claude / OpenAI     Gemini / NVIDIA     Ollama / Local
+┌ Files ──┬ Editor / Diff ──────┬ Agent ────────┐
+│ src/    │ main.rs             │ [Claude Code] │
+│  app.rs │                     │ [Codex]       │
+│  ui.rs  │                     │ [EAY]         │
+├─────────┴─────────────────────┴───────────────┤
+│ Terminal                                      │
+└───────────────────────────────────────────────┘
 ```
 
----
+- **Original agents by default.** Claude Code and Codex run as the programs you installed, with your own login, settings, skills and MCP servers. `eay-code` does not read their credentials or change their traffic.
+- **Any other model through eay-core.** The EAY tab uses your connected providers, agents, teams and skills, and shares sessions with `eay-workspace`.
+- **Works without eay-core.** Only the EAY tab needs it.
+- **Two modes.** A desktop window, and the terminal app for servers and SSH.
 
-## Planned CLI Usage
+### How it differs from eay-workspace
+
+| | eay-workspace | eay-code (planned) |
+|---|---|---|
+| Built with | React and Tauri | Rust and eayui |
+| Default agent | Any model through eay-core | The original Claude Code and Codex |
+| Needs eay-core | Yes | Only for the EAY tab |
+| Terminal mode | No | Yes |
+
+## Use it today
+
+You need Rust 1.80 or newer and a running [eay-core](https://github.com/Eay-Core/eay-core).
 
 ```sh
-# Launch interactive TUI in the current directory (auto-binds/creates project)
+cargo install --path .
+
+# Terminal app in the current folder
 eay-code
 
-# Start with a specific model, agent, or skill loadout
+# Start with an agent and skills
 eay-code --model agent/builder --skills frontend-design,concise
 
-# Headless one-shot mode (ideal for scripts, git hooks, and CI)
+# One prompt without the interface, for scripts and CI
 eay-code -p "Fix all TypeScript lint errors and verify with npm run build" --yes
-
-# Resume a previous session (shared with eay-workspace)
-eay-code --resume
 ```
 
----
+Once the desktop app exists, `eay-code` opens it and `eay-code --tui` opens the terminal app ([#3](https://github.com/Eay-Core/eay-code/issues/3)).
 
 ## Documentation
 
-- [Architecture, Stack & Coding Conventions](docs/architecture.md) — Rust crate layout, `ratatui` event loop, gateway API contract, and strict coding rules.
-- [TUI UX, Slash Commands & Headless Mode](docs/commands-and-ux.md) — Interactive terminal layout, keybindings, `/model`, `/agent`, `/skill`, `/approve`, and CI scripting mode.
-- [Implementation Roadmap](docs/roadmap.md) — Phased delivery plan from Phase 1 Core TUI to Homebrew/GitHub Releases.
+- [Architecture](docs/architecture.md)
+- [Interface, commands and headless mode](docs/commands-and-ux.md)
+- [Roadmap](docs/roadmap.md)
 
-## Part of the `eay` Ecosystem
+## Part of the EAY ecosystem
 
-- **`eay-gateway`** — High-performance Rust multi-provider AI gateway, router, MCP host, and agent runtime.
-- **`eay-workspace`** — Browser-based agentic IDE & control plane with Canvas, file explorer, skills marketplace, and live Agent Tree.
-- **`eay-code`** — Native terminal coding agent (this repo).
-- **`eay-battle`** — Local multi-model & multi-agent AI Battle Arena and benchmark suite.
+- **[eay-core](https://github.com/Eay-Core/eay-core)**: local gateway for providers, agents, skills and MCP
+- **eay-workspace**: agent workspace for desktop and browser
+- **eay-code**: this repo
+- **eay-battle**: compares models and agents side by side
+- **[eayui](https://github.com/Eay-Core/eayui)**: the UI framework

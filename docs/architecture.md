@@ -1,10 +1,37 @@
 # Architecture, Stack & Coding Conventions
 
-`eay-code` is a native Rust CLI & TUI client for **`eay-gateway`**. It intentionally keeps all provider auth, model routing, tool sandboxing, MCP hosting, and session persistence inside `eay-gateway`, keeping `eay-code` fast, thin, and 100% synchronized with `eay-workspace`.
+`eay-code` is a terminal app today and is becoming a desktop IDE. This page starts with the planned structure; sections 1 to 5 describe the code as it is now.
 
 ---
 
-## 1. Tech Stack
+## Planned: desktop IDE
+
+> Not built yet. Tracked in [#2](https://github.com/Eay-Core/eay-code/issues/2).
+
+```text
+              ┌──────────────── shared core ────────────────┐
+              │ gateway client · config · sessions · folder │
+              └──────┬──────────────────────────────┬───────┘
+            desktop app (eayui)              terminal app (ratatui)
+                     │
+     ┌───────────────┼──────────────────────┐
+     ▼               ▼                      ▼
+ Claude Code       Codex                   EAY
+ original CLI      original CLI            eay-core
+ in the built-in   in the built-in         HTTP + SSE
+ terminal          terminal, later also
+                   `codex app-server`
+```
+
+- **Shared core.** No dependency on `eayui`, `ratatui` or `crossterm`, so both apps use the same code ([#3](https://github.com/Eay-Core/eay-code/issues/3)).
+- **Native agents.** `eay-code` starts the unmodified CLI installed on the machine. Sign-in stays inside that CLI. `eay-code` never reads, stores or forwards its credentials, and does not change its config or traffic ([#8](https://github.com/Eay-Core/eay-code/issues/8)).
+- **Terminal.** A local pseudo terminal with a real terminal emulator, which does not need eay-core ([#7](https://github.com/Eay-Core/eay-code/issues/7)).
+- **EAY agent.** Everything that uses eay-core goes through the existing gateway client ([#10](https://github.com/Eay-Core/eay-code/issues/10)).
+- **Open decision.** Whether Claude Code also gets a chat panel, and how it would connect ([#11](https://github.com/Eay-Core/eay-code/issues/11)).
+
+---
+
+## 1. Tech Stack (terminal app)
 
 - **Language & Runtime**: Rust (2021 edition, MSRV 1.80+) · `tokio` (async runtime)
 - **TUI & Terminal**: `ratatui` + `crossterm` (alternate screen, mouse scroll, 60fps reactive rendering)

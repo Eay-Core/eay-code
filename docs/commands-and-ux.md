@@ -1,6 +1,25 @@
-# TUI UX, Slash Commands & Headless Mode
+# Interface, Commands & Headless Mode
 
-`eay-code` is designed to feel instantaneous, keyboard-first, and uncluttered — inspired by the best parts of Claude Code, Codex CLI, and `eay-workspace`.
+Sections 1 to 4 describe the terminal app and headless mode, which work today.
+
+---
+
+## Planned: desktop window
+
+> Not built yet. See [#4](https://github.com/Eay-Core/eay-code/issues/4).
+
+| Area | Content |
+| :--- | :--- |
+| Left | File tree and list of changed files |
+| Middle | Editor tabs and diffs |
+| Right | Agent tabs: Claude Code, Codex, EAY |
+| Bottom | Terminal tabs |
+
+| Command | Opens |
+| :--- | :--- |
+| `eay-code [folder]` | Desktop window |
+| `eay-code --tui` | Terminal app |
+| `eay-code -p "..."` | Headless mode, as today |
 
 ---
 
