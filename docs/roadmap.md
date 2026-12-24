@@ -1,24 +1,44 @@
-# Implementation Roadmap
+# Roadmap
 
-## Phase 1 — Core CLI & Streaming TUI (MVP)
-- [x] Scaffold Rust project (`Cargo.toml`, `clap`, `tokio`, `reqwest`, `ratatui`, `crossterm`, `rustfmt.toml`, `clippy.toml`).
-- [x] Implement `src/gateway/` client (`GET /health`, `GET /gateway/models`, `GET /gateway/agents`, `GET /gateway/skills`, streaming `POST /v1/chat/completions` with `x-eay-source: eay-code`).
-- [x] Config file support (`~/.config/eay-code/config.toml`) + CLI flags (`--gateway`, `--model`, `--skills`, `--token`, `--key`).
-- [x] Interactive `ratatui` TUI:
-  - Header status bar (gateway health, project, active model/agent, token counter).
-  - Scrollable transcript with terminal Markdown rendering (headings, lists, fenced code blocks).
-  - Multi-line composer with slash command menu (`/model`, `/agent`, `/skill`, `/clear`, `/status`, `/quit`).
-- [x] Headless one-shot mode (`eay-code -p "..."`, stdin piping, `--json`).
+`eay-code` is becoming a desktop IDE built with [eayui](https://github.com/Eay-Core/eayui), with the original Claude Code and Codex as its default agents. The terminal app stays as a second mode. The overview is in [#2](https://github.com/Eay-Core/eay-code/issues/2).
 
-## Phase 2 — Project Sync, Live Tools & Approvals
-- [x] Auto-detect `cwd` against `GET /gateway/projects` (or prompt to register folder) so all 10 built-in `eay_project` tools (`read_file`, `edit_file`, `run_command`, `git_status`, etc.) work out of the box.
-- [x] Subscribe to `GET /gateway/events` SSE for real-time phase & tool call cards (`read_file`, `edit_file`, `run_command`, `eay_delegate`).
-- [x] Interactive **Approval Modal** (`GET/POST /gateway/approvals/:id`) with live `expires_at` countdown (`[Y] Approve` / `[N] Deny`).
-- [x] Session persistence & `/session` fuzzy picker synced seamlessly with `eay-workspace`.
-- [x] `/diff` viewer widget for colorized unified git diffs.
+## Done: terminal app
 
-## Phase 3 — Multi-Agent Teams, Polish & Distribution
-- [ ] `/team` roster binding & live subagent tree strip inside the TUI.
-- [ ] `@file` mention autocomplete in the composer (fuzzy file search inside project root).
-- [ ] Syntax highlighting for code blocks & copy-to-clipboard shortcut.
-- [ ] GitHub Actions CI (`fmt`, `clippy`, `test`, static Linux musl + macOS Universal + Windows binaries) and Homebrew formula (`brew install nannndev/tap/eay-code`).
+- [x] Gateway client: health, models, agents, skills, projects, sessions and streamed chat
+- [x] Config file and command line flags
+- [x] Terminal interface with Markdown, slash commands and pickers
+- [x] Headless mode (`eay-code -p "..."`, piped input, `--json`)
+- [x] The current folder is matched to an eay-core project
+- [x] Live tool steps, approvals and `/diff`
+- [x] Sessions shared with `eay-workspace`
+
+## Stage 1: usable IDE
+
+- [ ] Shared core with separate desktop and terminal apps ([#3](https://github.com/Eay-Core/eay-code/issues/3))
+- [ ] Main window with file tree, tabs and panels ([#4](https://github.com/Eay-Core/eay-code/issues/4))
+- [ ] Built-in terminal that runs a real shell ([#7](https://github.com/Eay-Core/eay-code/issues/7))
+- [ ] The original Claude Code and Codex as default agents ([#8](https://github.com/Eay-Core/eay-code/issues/8))
+- [ ] Edit, save and search files ([#5](https://github.com/Eay-Core/eay-code/issues/5))
+- [ ] Review and commit changes ([#6](https://github.com/Eay-Core/eay-code/issues/6))
+
+## Stage 2: chat panels
+
+- [ ] Codex ([#9](https://github.com/Eay-Core/eay-code/issues/9))
+- [ ] EAY, for any model through eay-core ([#10](https://github.com/Eay-Core/eay-code/issues/10))
+- [ ] Decide whether and how Claude Code gets one ([#11](https://github.com/Eay-Core/eay-code/issues/11))
+
+## Stage 3: usage and release
+
+- [ ] Token usage of native sessions ([#12](https://github.com/Eay-Core/eay-code/issues/12))
+- [ ] Installers, signed releases and updates ([#13](https://github.com/Eay-Core/eay-code/issues/13))
+
+## Later, for the terminal app
+
+- [ ] `/team` with a live view of the subagents
+- [ ] `@file` completion in the message box
+- [ ] Syntax colours in code blocks, and a shortcut to copy them
+
+## Not planned for now
+
+- Language servers, a debugger and an extension system
+- Changing or intercepting the traffic of Claude Code or Codex
