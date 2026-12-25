@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use crate::commands::{self, Command};
-use crate::files::{search, IndexedFile};
+use crate::files::{search, IndexedFile, Match};
 use crate::view::name_of;
 
 /// More matches than this do not help anyone.
@@ -21,6 +21,8 @@ pub enum PaletteKind {
     Files,
     Commands,
     Recent,
+    /// Text in the files of the folder.
+    Search,
     /// What can be done with the selected file, which has this name.
     FileActions(String),
 }
@@ -31,6 +33,8 @@ pub enum Pick {
     File(String),
     Command(Command),
     Folder(PathBuf),
+    /// A file, a line, and the first and last byte in it.
+    Place(String, usize, (usize, usize)),
 }
 
 #[derive(Debug, Clone)]
@@ -64,6 +68,7 @@ impl Palette {
             PaletteKind::Files => "Go to file",
             PaletteKind::Commands => "Commands",
             PaletteKind::Recent => "Recent folders",
+            PaletteKind::Search => "Search in folder",
             PaletteKind::FileActions(name) => name,
         }
     }
@@ -105,6 +110,8 @@ impl Palette {
                 })
                 .map(|(c, label, _)| command(c, label))
                 .collect(),
+            // Comes from the background, see `show_found`.
+            PaletteKind::Search => return,
             PaletteKind::Recent => recent
                 .iter()
                 .filter(|path| path.to_string_lossy().to_lowercase().contains(&query))
@@ -115,6 +122,16 @@ impl Palette {
                 })
                 .collect(),
         };
+        self.selected = 0;
+    }
+
+    pub fn show_found(&mut self, found: Vec<Match>) {
+        let items = found.into_iter().map(|m| Item {
+            label: m.text,
+            detail: format!("{}:{}", m.path, m.line + 1),
+            pick: Pick::Place(m.path, m.line, m.bytes),
+        });
+        self.items = items.collect();
         self.selected = 0;
     }
 
@@ -144,6 +161,10 @@ pub enum Dialog {
         path: PathBuf,
         is_folder: bool,
     },
+    /// Closing a tab with unsaved edits.
+    Unsaved {
+        path: PathBuf,
+    },
 }
 
 impl Dialog {
@@ -169,7 +190,7 @@ impl Dialog {
     }
 
     pub fn has_name(&self) -> bool {
-        !matches!(self, Self::Delete { .. })
+        !matches!(self, Self::Delete { .. } | Self::Unsaved { .. })
     }
 
     pub fn set_name(&mut self, text: &str) {

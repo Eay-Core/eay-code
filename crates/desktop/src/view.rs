@@ -4,24 +4,24 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::Path;
 
 use eayui_components::{
-    compute_virtual_window, Button, ButtonSize, ButtonVariant, Icon, IconKind, TextInput,
+    compute_virtual_window, Button, ButtonSize, ButtonVariant, ControlSize, Icon, IconKind,
+    TextInput,
 };
 use eayui_core::{
-    div, text, text_medium, text_mono, text_no_wrap, text_semibold, AccessRole, Accessible,
-    CursorStyle, EayTheme, NodeId, ScrollId, UiArena,
+    div, text, text_medium, text_no_wrap, text_semibold, AccessRole, Accessible, CursorStyle,
+    EayTheme, NodeId, ScrollId, UiArena,
 };
 
 use crate::agents::Agent;
-use crate::app::{Content, DesktopApp, Focus, Msg};
+use crate::app::{Content, DesktopApp, Focus, Msg, Tab};
 use crate::commands::{shortcut, Command, Panel};
+use crate::editor::{self, Document};
 use crate::overlay::{Dialog, Overlay, Palette, PaletteKind};
 use crate::terminal::{self, Life};
 use crate::tree::{Row, RowKind};
 
 /// Height of a row in the file tree.
 pub const ROW: f32 = 24.0;
-/// Height of a line of text in an open file.
-pub const LINE: f32 = 19.0;
 /// Height of a line in the palette.
 pub const PICK: f32 = 32.0;
 pub const TREE_SCROLL: ScrollId = 1;
@@ -30,6 +30,10 @@ const TABS_SCROLL: ScrollId = 3;
 const AGENTS_SCROLL: ScrollId = 6;
 /// The text field of the palette and the dialogs.
 pub const FIELD: u64 = 1;
+pub const FIND_FIELD: u64 = 2;
+pub const REPLACE_FIELD: u64 = 3;
+/// Height of a line of controls above the open file.
+const BAR: f32 = 42.0;
 
 pub const MIN_PANEL: f32 = 120.0;
 pub const MAX_PANEL: f32 = 1600.0;
@@ -112,6 +116,12 @@ impl Sizes {
                 .max(0.0),
             height: (window.1 - STATUS).max(0.0),
         }
+    }
+
+    /// Width and height that the text of the open file has.
+    pub fn code_room(self, app: &DesktopApp) -> (f32, f32) {
+        let height = self.editor_height - bars(app) as f32 * BAR;
+        (self.editor_width, height.max(0.0))
     }
 
     /// Width and height that a terminal has in `panel`.
@@ -505,6 +515,8 @@ fn middle(app: &DesktopApp, arena: &mut UiArena, theme: &EayTheme, sizes: Sizes)
 
 struct TabLabel {
     name: String,
+    /// Has unsaved edits.
+    changed: bool,
     active: bool,
     open: Msg,
     close: Msg,
@@ -552,6 +564,13 @@ fn tabs(
         } else {
             c.accent.with_alpha(0.0)
         };
+        let mut children = vec![label, close];
+        let mut spoken = tab.name;
+        if tab.changed {
+            let dot = div().w(7.0).h(7.0).shrink_0().rounded(3.5).bg(c.accent);
+            children.insert(0, dot.build(arena));
+            spoken.push_str(", unsaved");
+        }
         tabs.push(
             div()
                 .row()
@@ -565,9 +584,9 @@ fn tabs(
                 .hover_bg(c.hover)
                 .border_bottom(2.0, line)
                 .cursor(CursorStyle::Pointer)
-                .accessible(Accessible::new(AccessRole::Tab, tab.name).selected(tab.active))
+                .accessible(Accessible::new(AccessRole::Tab, spoken).selected(tab.active))
                 .on_click(tab.open)
-                .children([label, close])
+                .children(children)
                 .build(arena),
         );
     }
@@ -597,6 +616,7 @@ fn tab_bar(arena: &mut UiArena, theme: &EayTheme, children: Vec<NodeId>) -> Node
 fn tab_strip(app: &DesktopApp, arena: &mut UiArena, theme: &EayTheme) -> NodeId {
     let labels = app.tabs.iter().enumerate().map(|(index, tab)| TabLabel {
         name: tab.name(),
+        changed: tab.is_changed(),
         active: index == app.active,
         open: Msg::Tab(index),
         close: Msg::CloseTab(index),
@@ -630,6 +650,7 @@ fn sessions_header(
         let ended = matches!(session.life, Life::Failed(_));
         TabLabel {
             name: format!("{}{}", session.name(), if ended { " (ended)" } else { "" }),
+            changed: false,
             active: index == group.active && !choosing,
             open: Msg::PanelTab(panel, index),
             close: Msg::ClosePanelTab(panel, index),
@@ -727,8 +748,139 @@ fn agent_list(app: &DesktopApp, arena: &mut UiArena, theme: &EayTheme) -> NodeId
         .build(arena)
 }
 
-fn editor(app: &DesktopApp, arena: &mut UiArena, theme: &EayTheme, sizes: Sizes) -> NodeId {
+/// Lines of controls above the open file.
+fn bars(app: &DesktopApp) -> usize {
+    let Some(document) = app.active_tab().and_then(Tab::document) else {
+        return 0;
+    };
+    usize::from(document.conflict.is_some())
+        + usize::from(app.find.open)
+        + usize::from(app.find.open && app.find.replacing)
+}
+
+fn bar(arena: &mut UiArena, theme: &EayTheme, children: Vec<NodeId>) -> NodeId {
+    div()
+        .row()
+        .w_full()
+        .h(BAR)
+        .shrink_0()
+        .clip()
+        .items_center()
+        .gap(6.0)
+        .px(12.0)
+        .bg(theme.colors.surface)
+        .border_bottom(1.0, theme.colors.border)
+        .children(children)
+        .build(arena)
+}
+
+fn small_button(
+    arena: &mut UiArena,
+    theme: &EayTheme,
+    label: &str,
+    variant: ButtonVariant,
+    message: Msg,
+) -> NodeId {
+    let button = Button::new(label)
+        .variant(variant)
+        .size(ButtonSize::Xs)
+        .on_click(message)
+        .build(arena, theme);
+    div().row().shrink_0().child(button).build(arena)
+}
+
+fn conflict_bar(arena: &mut UiArena, theme: &EayTheme) -> NodeId {
+    let message = "This file changed on disk, and you have unsaved edits.";
+    let message = text(arena, message, theme.colors.warning, theme.type_scale.small);
+    let message = line_text(arena, message);
+    let disk = small_button(
+        arena,
+        theme,
+        "Use the version on disk",
+        ButtonVariant::Secondary,
+        Msg::UseDisk,
+    );
+    let mine = small_button(
+        arena,
+        theme,
+        "Keep my edits",
+        ButtonVariant::Secondary,
+        Msg::KeepMine,
+    );
+    bar(arena, theme, vec![message, disk, mine])
+}
+
+fn bar_field(
+    arena: &mut UiArena,
+    theme: &EayTheme,
+    value: &str,
+    placeholder: &str,
+    field: u64,
+) -> NodeId {
+    let input = TextInput::new(value)
+        .placeholder(placeholder)
+        .size(ControlSize::Sm)
+        .field_id(field)
+        .build(arena, theme);
+    div().row().w(240.0).min_w(80.0).child(input).build(arena)
+}
+
+fn find_bar(
+    app: &DesktopApp,
+    document: &Document,
+    arena: &mut UiArena,
+    theme: &EayTheme,
+) -> NodeId {
     let c = &theme.colors;
+    let find = &app.find;
+    let field = bar_field(arena, theme, &find.wanted, "Find", FIND_FIELD);
+    let count = match (find.current(document), find.found.len()) {
+        _ if find.wanted.is_empty() => String::new(),
+        (_, 0) => "No matches".to_string(),
+        (Some(index), count) => format!("{} of {count}", index + 1),
+        (None, 1) => "1 match".to_string(),
+        (None, count) => format!("{count} matches"),
+    };
+    let count = text(arena, count, c.text_muted, theme.type_scale.small);
+    let count = line_text(arena, count);
+    let ghost = ButtonVariant::Ghost;
+    let case = if find.exact_case {
+        ButtonVariant::Secondary
+    } else {
+        ghost
+    };
+    let run = Msg::Run;
+    let buttons = [
+        ("Match case", case, run(Command::MatchCase)),
+        ("Previous", ghost, run(Command::FindPrevious)),
+        ("Next", ghost, run(Command::FindNext)),
+        ("Close", ghost, Msg::CloseFind),
+    ]
+    .map(|(label, variant, message)| small_button(arena, theme, label, variant, message));
+    let children = [field, count].into_iter().chain(buttons).collect();
+    bar(arena, theme, children)
+}
+
+fn replace_bar(app: &DesktopApp, arena: &mut UiArena, theme: &EayTheme) -> NodeId {
+    let field = bar_field(arena, theme, &app.find.new, "Replace with", REPLACE_FIELD);
+    let buttons = [
+        ("Replace", Command::ReplaceOne),
+        ("Replace all", Command::ReplaceAll),
+    ]
+    .map(|(label, command)| {
+        small_button(
+            arena,
+            theme,
+            label,
+            ButtonVariant::Secondary,
+            Msg::Run(command),
+        )
+    });
+    let children = std::iter::once(field).chain(buttons).collect();
+    bar(arena, theme, children)
+}
+
+fn editor(app: &DesktopApp, arena: &mut UiArena, theme: &EayTheme, sizes: Sizes) -> NodeId {
     let content = match app.active_tab() {
         None => {
             let keys = shortcut(Command::QuickOpen).unwrap_or_default();
@@ -741,33 +893,28 @@ fn editor(app: &DesktopApp, arena: &mut UiArena, theme: &EayTheme, sizes: Sizes)
         Some(tab) => match &tab.content {
             Content::Loading => hint(arena, theme, "Loading…"),
             Content::Problem(problem) => hint(arena, theme, problem),
-            Content::Lines(lines) if lines.is_empty() => hint(arena, theme, "This file is empty."),
-            Content::Lines(lines) => {
-                let digits = lines.len().to_string().len();
-                rows(
+            Content::Open(document) => {
+                let mut parts = Vec::new();
+                if document.conflict.is_some() {
+                    parts.push(conflict_bar(arena, theme));
+                }
+                if app.find.open {
+                    parts.push(find_bar(app, document, arena, theme));
+                }
+                if app.find.open && app.find.replacing {
+                    parts.push(replace_bar(app, arena, theme));
+                }
+                let focused = app.focus == Focus::Editor && matches!(app.overlay, Overlay::None);
+                parts.push(editor::view::editor(
+                    document,
+                    &app.find,
                     arena,
+                    theme,
                     editor_scroll(&tab.path),
-                    lines.len(),
-                    LINE,
-                    sizes.editor_height,
-                    |arena, index| {
-                        let number = format!("{:>digits$}", index + 1);
-                        let number = text_mono(arena, number, c.text_muted.with_alpha(0.6), 12.5);
-                        let number = text_no_wrap(arena, number);
-                        let line = text_mono(arena, lines[index].as_str(), c.text, 12.5);
-                        let line = line_text(arena, line);
-                        div()
-                            .row()
-                            .w_full()
-                            .h(LINE)
-                            .shrink_0()
-                            .items_center()
-                            .gap(16.0)
-                            .pl(12.0)
-                            .children([number, line])
-                            .build(arena)
-                    },
-                )
+                    sizes.code_room(app),
+                    focused,
+                ));
+                div().col().w_full().children(parts).build(arena)
             }
         },
     };
@@ -791,6 +938,30 @@ fn status_bar(app: &DesktopApp, arena: &mut UiArena, theme: &EayTheme) -> NodeId
     };
     let message = text(arena, message, color, theme.type_scale.caption);
     let message = line_text(arena, message);
+    let about = app.active_tab().and_then(Tab::document).map(|document| {
+        let head = document.text.selection.head;
+        let mut about = format!("Ln {}, Col {}", head.line + 1, document.cursor_column() + 1);
+        match &document.read_only {
+            Some(reason) => about.push_str(&format!("   {reason}")),
+            None => {
+                about.push_str(&format!("   {}", document.format.encoding.name()));
+                about.push_str(if document.format.crlf {
+                    "   CRLF"
+                } else {
+                    "   LF"
+                });
+            }
+        }
+        about
+    });
+    let about = text(
+        arena,
+        about.unwrap_or_default(),
+        c.text_muted,
+        theme.type_scale.caption,
+    );
+    let about = text_no_wrap(arena, about);
+    let about = div().row().shrink_0().px(10.0).child(about).build(arena);
     let buttons = [
         (IconKind::PanelLeft, "Files", Panel::Files),
         (IconKind::PanelBottom, "Terminal", Panel::Terminal),
@@ -808,7 +979,7 @@ fn status_bar(app: &DesktopApp, arena: &mut UiArena, theme: &EayTheme) -> NodeId
         .pr(6.0)
         .bg(c.surface)
         .border_top(1.0, c.border)
-        .children(std::iter::once(message).chain(buttons))
+        .children([message, about].into_iter().chain(buttons))
         .build(arena)
 }
 
@@ -817,6 +988,7 @@ fn palette_view(palette: &Palette, arena: &mut UiArena, theme: &EayTheme) -> Nod
     let hint_text = match palette.kind {
         PaletteKind::Files => "Name of a file",
         PaletteKind::Recent => "Name of a folder",
+        PaletteKind::Search => "Text in any file. A capital letter matches the exact case",
         _ => "Name of a command",
     };
     let field = TextInput::new(palette.query.as_str())
@@ -993,6 +1165,13 @@ fn dialog_view(dialog: &Dialog, arena: &mut UiArena, theme: &EayTheme) -> NodeId
             "Rename",
             ButtonVariant::Primary,
         ),
+        Dialog::Unsaved { path } => (
+            format!("Save the changes to {}?", name_of(path)),
+            "Without saving, your edits are lost.".to_string(),
+            None,
+            "Save",
+            ButtonVariant::Primary,
+        ),
         Dialog::Delete { path, is_folder } => (
             format!("Move {} to the trash?", name_of(path)),
             if *is_folder {
@@ -1008,6 +1187,16 @@ fn dialog_view(dialog: &Dialog, arena: &mut UiArena, theme: &EayTheme) -> NodeId
     };
     let cancel = button(arena, "Cancel", ButtonVariant::Secondary, Msg::Dismiss);
     let confirm = button(arena, confirm, variant, Msg::Confirm);
+    let mut buttons = vec![cancel, confirm];
+    if matches!(dialog, Dialog::Unsaved { .. }) {
+        let drop = button(
+            arena,
+            "Don't save",
+            ButtonVariant::Secondary,
+            Msg::DropEdits,
+        );
+        buttons.insert(1, drop);
+    }
     let c = &theme.colors;
     let heading = text_semibold(arena, title.as_str(), c.text, theme.type_scale.heading);
     let mut children = vec![heading];
@@ -1026,7 +1215,7 @@ fn dialog_view(dialog: &Dialog, arena: &mut UiArena, theme: &EayTheme) -> NodeId
             .w_full()
             .justify_end()
             .gap(theme.space.sm)
-            .children([cancel, confirm])
+            .children(buttons)
             .build(arena),
     );
     card(arena, theme, None, 440.0, &title, children)

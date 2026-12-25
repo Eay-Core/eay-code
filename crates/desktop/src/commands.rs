@@ -48,6 +48,16 @@ pub enum Command {
     ResumeAgent(Agent),
     DefaultAgent(Agent),
     SendFile,
+    Save,
+    SaveAll,
+    Find,
+    Replace,
+    FindNext,
+    FindPrevious,
+    ReplaceOne,
+    ReplaceAll,
+    MatchCase,
+    SearchFolder,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,6 +65,8 @@ pub enum Keys {
     None,
     /// A key without modifiers, handled only while the file tree has the focus.
     Tree(&'static str),
+    /// The same for the open file.
+    Editor(&'static str),
     /// Ctrl, or Cmd on macOS, with a letter.
     Ctrl(&'static str),
     CtrlShift(&'static str),
@@ -73,6 +85,25 @@ pub const ALL: &[(Command, &str, Keys)] = &[
     (C::Rename, "Rename", Keys::Tree("F2")),
     (C::Delete, "Move to trash", Keys::Tree("Delete")),
     (C::Refresh, "Refresh files", Keys::Ctrl("r")),
+    (C::Save, "Save", Keys::Ctrl("s")),
+    (C::SaveAll, "Save all", Keys::CtrlShift("s")),
+    (C::Find, "Find in file", Keys::Ctrl("f")),
+    // Cmd+H hides the window on macOS.
+    (
+        C::Replace,
+        "Replace in file",
+        if cfg!(target_os = "macos") {
+            Keys::CtrlShift("h")
+        } else {
+            Keys::Ctrl("h")
+        },
+    ),
+    (C::FindNext, "Find next", Keys::Editor("F3")),
+    (C::FindPrevious, "Find previous", Keys::Editor("Shift+F3")),
+    (C::ReplaceOne, "Replace this match", Keys::None),
+    (C::ReplaceAll, "Replace all matches", Keys::None),
+    (C::MatchCase, "Find: match case", Keys::None),
+    (C::SearchFolder, "Search in folder", Keys::CtrlShift("f")),
     (C::CloseTab, "Close tab", Keys::Ctrl("w")),
     (C::NextTab, "Next tab", Keys::None),
     (C::PreviousTab, "Previous tab", Keys::None),
@@ -91,7 +122,11 @@ pub const ALL: &[(Command, &str, Keys)] = &[
         "Go to agent",
         Keys::CtrlShift("a"),
     ),
-    (C::SendFile, "Send file path to agent", Keys::CtrlShift("l")),
+    (
+        C::SendFile,
+        "Send selection or file path to agent",
+        Keys::CtrlShift("l"),
+    ),
     (
         C::StartAgent(Agent::Claude),
         "Start Claude Code",
@@ -162,7 +197,7 @@ impl Keys {
         };
         match self {
             Self::None => None,
-            Self::Tree(key) => Some(key.to_string()),
+            Self::Tree(key) | Self::Editor(key) => Some(key.to_string()),
             Self::Ctrl(key) => Some(format!("{ctrl}{}", key.to_uppercase())),
             Self::CtrlShift(key) => Some(format!("{ctrl}{shift}{}", key.to_uppercase())),
         }

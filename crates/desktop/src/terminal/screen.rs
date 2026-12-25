@@ -254,7 +254,7 @@ impl Screen {
 }
 
 /// JetBrains Mono has these, all with the width of one cell.
-fn is_in_mono_font(c: char) -> bool {
+pub fn is_in_mono_font(c: char) -> bool {
     matches!(c, ' '..='~' | '\u{a1}'..='\u{17f}' | '\u{2500}'..='\u{259f}')
 }
 

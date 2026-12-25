@@ -96,6 +96,18 @@ pub fn mention(root: &Path, file: &Path) -> String {
     }
 }
 
+/// Selected code for a prompt. It goes along as text, so unsaved edits are in it.
+pub fn code(root: &Path, file: &Path, lines: (usize, usize), code: &str) -> String {
+    let path = mention(root, file);
+    let lines = if lines.0 == lines.1 {
+        format!("line {}", lines.0)
+    } else {
+        format!("lines {}-{}", lines.0, lines.1)
+    };
+    let code = code.trim_end_matches('\n');
+    format!("{path}{lines}:\n```\n{code}\n```\n")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -118,5 +130,9 @@ mod tests {
         let root = Path::new("w");
         assert_eq!(mention(root, &root.join("src").join("a.rs")), "@src/a.rs ");
         assert_eq!(mention(root, &root.join("a b.rs")), "@\"a b.rs\" ");
+        assert_eq!(
+            code(root, &root.join("a.rs"), (2, 3), "x\ny\n"),
+            "@a.rs lines 2-3:\n```\nx\ny\n```\n"
+        );
     }
 }

@@ -27,8 +27,8 @@ use eayui_core::{ModifiersState, NamedKey, ScrollId, UiArena};
 
 use crate::app::Msg;
 use keys::Mouse;
-pub use screen::Palette;
 use screen::Screen;
+pub use screen::{is_in_mono_font, Palette};
 
 /// Size of one cell: JetBrains Mono at 13 px.
 pub const FONT: f32 = 13.0;

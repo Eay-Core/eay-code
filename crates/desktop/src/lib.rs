@@ -3,6 +3,8 @@
 mod agents;
 mod app;
 mod commands;
+mod drafts;
+mod editor;
 mod files;
 mod jobs;
 mod overlay;

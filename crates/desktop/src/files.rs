@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 
 use ignore::WalkBuilder;
 
-/// Files above this size are not shown.
+use crate::editor::text::Search;
+
+/// Files above this size are left out of a search in the folder.
 const MAX_TEXT_BYTES: u64 = 2 * 1024 * 1024;
 /// Quick open stops looking after this many files.
 const MAX_INDEXED: usize = 200_000;
@@ -134,21 +136,52 @@ fn rank(path: &str, query: &str) -> Option<u8> {
     }
 }
 
-/// The lines of a text file, or why it cannot be shown.
-pub fn read_lines(path: &Path) -> Result<Vec<String>, String> {
-    let size = fs::metadata(path).map_err(|err| err.to_string())?.len();
-    if size > MAX_TEXT_BYTES {
-        return Err("This file is too large to show.".into());
+/// A place in a file where the text of a search is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Match {
+    /// Path below the open folder, with `/` between the parts.
+    pub path: String,
+    pub line: usize,
+    /// First and last byte in the line.
+    pub bytes: (usize, usize),
+    pub text: String,
+}
+
+/// Looks for text in every file below `root` that git does not ignore. Gives up once `stop`
+/// says so.
+pub fn search_text(root: &Path, wanted: &str, limit: usize, stop: impl Fn() -> bool) -> Vec<Match> {
+    // As in many editors, a capital letter in the query asks for the exact case.
+    let search = Search::new(wanted, wanted.chars().any(char::is_uppercase));
+    let mut found = Vec::new();
+    let mut files = index(root);
+    files.sort_by(|a, b| a.path.cmp(&b.path));
+    for file in files {
+        if stop() || found.len() >= limit {
+            break;
+        }
+        let path = root.join(&file.path);
+        let small = fs::metadata(&path).is_ok_and(|info| info.len() <= MAX_TEXT_BYTES);
+        let Some(text) = small.then(|| fs::read(&path).ok()).flatten() else {
+            continue;
+        };
+        let Some(text) = String::from_utf8(text).ok().filter(|t| !t.contains('\0')) else {
+            continue;
+        };
+        let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+        for (line, text) in text.lines().enumerate() {
+            if let Some(bytes) = search.in_line(text).next() {
+                found.push(Match {
+                    path: file.path.clone(),
+                    line,
+                    bytes,
+                    // Generated files can have lines of a million characters.
+                    text: text.trim().chars().take(200).collect(),
+                });
+            }
+        }
     }
-    let bytes = fs::read(path).map_err(|err| err.to_string())?;
-    if bytes.contains(&0) {
-        return Err("This is a binary file.".into());
-    }
-    let text = String::from_utf8(bytes).map_err(|_| "This file is not UTF-8 text.".to_string())?;
-    Ok(text
-        .lines()
-        .map(|line| line.replace('\t', "    "))
-        .collect())
+    found.truncate(limit);
+    found
 }
 
 /// Checks a name that the user typed for a new or renamed file.
@@ -343,15 +376,24 @@ mod tests {
     }
 
     #[test]
-    fn explains_files_it_cannot_show() {
+    fn text_is_found_in_files_that_git_does_not_ignore() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("f");
-        fs::write(&path, "one\r\n\ttwo\n").unwrap();
-        assert_eq!(read_lines(&path).unwrap(), ["one", "    two"]);
-        fs::write(&path, [0, 1, 2]).unwrap();
-        assert!(read_lines(&path).unwrap_err().contains("binary"));
-        fs::write(&path, vec![b'a'; MAX_TEXT_BYTES as usize + 1]).unwrap();
-        assert!(read_lines(&path).unwrap_err().contains("too large"));
+        let root = dir.path();
+        fs::create_dir(root.join("src")).unwrap();
+        fs::write(root.join(".gitignore"), "out.txt\n").unwrap();
+        fs::write(root.join("out.txt"), "needle").unwrap();
+        fs::write(root.join("bin"), b"needle\0").unwrap();
+        fs::write(root.join("a.txt"), "x\n  a Needle here\n").unwrap();
+        fs::write(root.join("src/b.txt"), "needle").unwrap();
+        let find = |wanted: &str| search_text(root, wanted, 10, || false);
+        let found = find("needle");
+        assert_eq!(found.len(), 2);
+        assert_eq!((found[0].path.as_str(), found[0].line), ("a.txt", 1));
+        assert_eq!(found[0].bytes, (4, 10));
+        assert_eq!(found[0].text, "a Needle here");
+        assert_eq!(found[1].path, "src/b.txt");
+        assert_eq!(find("Needle").len(), 1);
+        assert_eq!(search_text(root, "needle", 10, || true), []);
     }
 
     #[test]

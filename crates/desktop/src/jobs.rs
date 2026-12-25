@@ -2,28 +2,70 @@
 //! the window.
 
 use std::collections::{HashMap, HashSet};
+use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::Arc;
 
 use eayui_core::app::AppHandle;
 
 use crate::agents::{Agent, Found};
 use crate::app::Msg;
-use crate::files::{self, Entry, IndexedFile};
+use crate::editor::file::{save, SaveError};
+use crate::editor::syntax::Syntax;
+use crate::editor::Document;
+use crate::files::{self, Entry, IndexedFile, Match};
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+/// More places than this do not help anyone.
+const MAX_FOUND: usize = 500;
+
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub enum Job {
-    List { folder: PathBuf, ignored: bool },
-    Read(PathBuf),
+    List {
+        folder: PathBuf,
+        ignored: bool,
+    },
+    /// With a folder of drafts, unsaved edits come back with the file.
+    Read(PathBuf, Option<PathBuf>),
+    Save {
+        path: PathBuf,
+        bytes: Vec<u8>,
+        /// Names the file that should be on disk.
+        known: Option<u64>,
+    },
+    /// Finds the colours of an open file.
+    Parse(PathBuf, Unparsed),
+    /// Looks for text in the folder.
+    Search(PathBuf, String),
     Index(PathBuf),
     Trash(PathBuf),
     FindAgents,
 }
 
-#[derive(Debug)]
+/// A document gives out one of these at a time, so any two for the same file are the same job.
+#[derive(Clone)]
+pub struct Unparsed(pub Arc<(Syntax, Vec<String>)>);
+
+impl PartialEq for Unparsed {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Unparsed {}
+
+impl std::hash::Hash for Unparsed {
+    fn hash<H: std::hash::Hasher>(&self, _: &mut H) {}
+}
+
 pub enum Done {
+    Parsed(PathBuf, Option<Syntax>),
     Listed(PathBuf, Result<Vec<Entry>, String>),
-    Read(PathBuf, Result<Vec<String>, String>),
+    Read(PathBuf, io::Result<Box<Document>>),
+    Saved(PathBuf, Result<u64, SaveError>),
+    /// The text that was looked for, and where it is.
+    Found(String, Vec<Match>),
     Indexed(Vec<IndexedFile>),
     Trashed(PathBuf, Result<(), String>),
     Changed(HashSet<PathBuf>),
@@ -37,6 +79,7 @@ pub struct Jobs {
     /// Jobs that run now, and whether each has to run again after that. A job never runs twice
     /// at the same time, so an old result cannot replace a newer one.
     running: HashMap<Job, bool>,
+    newest_search: Arc<AtomicU64>,
 }
 
 impl Jobs {
@@ -47,6 +90,7 @@ impl Jobs {
             incoming,
             handle: None,
             running: HashMap::new(),
+            newest_search: Arc::default(),
         }
     }
 
@@ -61,13 +105,34 @@ impl Jobs {
         }
         self.running.insert(job.clone(), false);
         let report = self.reporter();
+        // A newer search ends the ones before it.
+        let newest = self.newest_search.clone();
+        let turn = match job {
+            Job::Search(..) => newest.fetch_add(1, Ordering::Relaxed) + 1,
+            _ => 0,
+        };
         std::thread::spawn(move || {
             let done = match &job {
                 Job::List { folder, ignored } => Done::Listed(
                     folder.clone(),
                     files::list(folder, *ignored).map_err(|err| err.to_string()),
                 ),
-                Job::Read(path) => Done::Read(path.clone(), files::read_lines(path)),
+                Job::Read(path, drafts) => Done::Read(
+                    path.clone(),
+                    Document::open(path, drafts.as_deref()).map(Box::new),
+                ),
+                Job::Save { path, bytes, known } => {
+                    Done::Saved(path.clone(), save(path, bytes, *known))
+                }
+                Job::Parse(path, unparsed) => {
+                    let (syntax, lines) = &*unparsed.0;
+                    Done::Parsed(path.clone(), syntax.parse_again(lines))
+                }
+                Job::Search(root, wanted) => {
+                    let stop = || newest.load(Ordering::Relaxed) != turn;
+                    let found = files::search_text(root, wanted, MAX_FOUND, stop);
+                    Done::Found(wanted.clone(), found)
+                }
                 Job::Index(root) => Done::Indexed(files::index(root)),
                 Job::Trash(path) => Done::Trashed(path.clone(), files::move_to_trash(path)),
                 Job::FindAgents => Done::FoundAgents(Agent::find_all()),
@@ -95,7 +160,9 @@ impl Jobs {
     pub fn next_result(&mut self) -> Option<Done> {
         let (job, done) = self.incoming.try_recv().ok()?;
         if let Some(job) = job {
-            if self.running.remove(&job) == Some(true) && !matches!(job, Job::Trash(_)) {
+            if self.running.remove(&job) == Some(true)
+                && !matches!(job, Job::Trash(_) | Job::Save { .. })
+            {
                 self.run(job);
             }
         }

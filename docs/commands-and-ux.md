@@ -26,7 +26,7 @@ Sections 1 to 4 describe the terminal app and headless mode, which work today.
 | Area | Now | Planned |
 | :--- | :--- | :--- |
 | Left | File tree | Changed files ([#6](https://github.com/Eay-Core/eay-code/issues/6)) |
-| Middle | Tabs that show files | Editing ([#5](https://github.com/Eay-Core/eay-code/issues/5)) and diffs ([#6](https://github.com/Eay-Core/eay-code/issues/6)) |
+| Middle | Tabs to edit files | Diffs ([#6](https://github.com/Eay-Core/eay-code/issues/6)) |
 | Right | Claude Code, Codex and EAY in tabs | EAY in the window itself ([#10](https://github.com/Eay-Core/eay-code/issues/10)) |
 | Bottom | Terminals in tabs | |
 
@@ -39,15 +39,28 @@ It does not need eay-core. On macOS, use `Cmd` in place of `Ctrl`.
 | `Ctrl+O` / `Ctrl+Shift+O` | Open a folder / a recent folder, in a new window |
 | `Ctrl+N` / `Ctrl+Shift+N` | New file / folder, in the selected folder |
 | `Ctrl+R` | Refresh files |
+| `Ctrl+S` / `Ctrl+Shift+S` | Save / save all |
+| `Ctrl+F` / `Ctrl+H` (`Cmd+Shift+H` on macOS) | Find / replace in the open file |
+| `F3` / `Shift+F3` | Next / previous match |
+| `Ctrl+Shift+F` | Search in all files of the folder |
 | `Ctrl+W` | Close tab |
 | `Ctrl+1` to `Ctrl+9` | Go to that tab |
 | `Ctrl+Shift+E` / `Ctrl+E` | Move the keyboard to the file tree / the open file |
 | `Ctrl+Shift+J` / `Ctrl+Shift+A` | Move the keyboard to the terminal / the agent, and start one if there is none |
 | `Ctrl+Shift+T` | New terminal |
-| `Ctrl+Shift+L` | Type the path of the open or selected file into the agent |
+| `Ctrl+Shift+L` | Type the selected code, or the path of the open or selected file, into the agent |
 | `Ctrl+B` / `Ctrl+Shift+B` / `Ctrl+J` | Show or hide files / agents / terminal |
 
 In the file tree, the arrow keys move and open folders, `Enter` opens a file, `F2` renames, and `Delete` moves to the system trash after a question. A right click lists these actions.
+
+### Editor
+
+- A dot marks a tab with unsaved edits. Closing the tab asks first. Closing the window does not ask: the edits are back the next time you open the folder.
+- When a file changes on disk, its tab follows. If you have unsaved edits, you choose which version to keep.
+- Saving keeps the line endings, the encoding (UTF-8 or UTF-16) and the final newline.
+- Bash, C, C++, CSS, Dart, Go, HTML, Java, JavaScript, JSON, Markdown, PHP, Python, Rust, TOML, TypeScript and YAML have colours.
+- Files over 10 MB are read-only, and only the first 50 MB are shown. Binary files show their bytes, read-only.
+- The search in the folder skips files that git ignores, files over 2 MB and files that are not UTF-8. It shows up to 500 places.
 
 ### Terminals
 
@@ -71,7 +84,6 @@ eay-code starts the Claude Code or Codex that is installed on your computer, unc
 ### Files
 
 - The tree follows changes on disk. Files that git ignores are dimmed, and `Ctrl+P` leaves them out.
-- Files over 2 MB, binary files and files that are not UTF-8 are not shown.
 - Theme, recent folders, and for each folder the window size, panels, tabs and open folders are remembered in `eay-code/desktop.json` in the local data folder (`%LOCALAPPDATA%`, `~/.local/share` or `~/Library/Application Support`).
 
 ---
