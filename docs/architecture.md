@@ -6,7 +6,7 @@
 
 ## Planned: desktop IDE
 
-> The shared core and an empty desktop window exist. The rest is tracked in [#2](https://github.com/Eay-Core/eay-code/issues/2).
+> The shared core and the main window exist. The rest is tracked in [#2](https://github.com/Eay-Core/eay-code/issues/2).
 
 ```text
               ┌──────────────── shared core ────────────────┐
@@ -72,10 +72,23 @@ eay-code/
 │   │       ├── app/            AppState and the slash-command parser
 │   │       └── ui/             Layout, Markdown, tool cards, diff and modals
 │   └── desktop/                Desktop app on `eayui`
+│       └── src/
+│           ├── app.rs          State of the window and how messages and keys change it
+│           ├── view.rs         Layout and looks. Never changes state or reads the disk
+│           ├── overlay.rs      Palette and dialogs
+│           ├── commands.rs     Every action with its name and shortcut
+│           ├── tree.rs         File tree: open folders, rows, selection
+│           ├── files.rs        Lists, reads, searches, creates, renames and trashes files
+│           ├── jobs.rs         Runs slow file work on other threads
+│           ├── watch.rs        Reports changes on disk
+│           ├── store.rs        Remembers theme, recent folders and the state of each window
+│           └── theme.rs        Colours, the same as eay-workspace
 └── docs/
 ```
 
 The `desktop` feature is on by default. `cargo build --no-default-features` leaves out `crates/desktop`, and with it the GPU stack.
+
+The desktop window never lists, reads or searches files on its own thread. `jobs.rs` does that in the background and wakes the window when a result is ready, and only the rows in view are drawn. A test opens a folder with 50,000 files to keep it that way.
 
 ---
 

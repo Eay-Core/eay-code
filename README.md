@@ -2,7 +2,7 @@
 
 **A native coding IDE with the original Claude Code and Codex built in**, made in Rust with [eayui](https://github.com/Eay-Core/eayui). Other models are available through [eay-core](https://github.com/Eay-Core/eay-core).
 
-> **Status:** the desktop app opens an empty window for now. What works today is the terminal app (`--tui`) and the headless mode, both of which need a running eay-core. See the [roadmap](docs/roadmap.md).
+> **Status:** the desktop app has a file tree and shows files, but cannot edit them yet, and has no terminal or agents yet. The terminal app (`--tui`) and the headless mode work today and need a running eay-core. See the [roadmap](docs/roadmap.md).
 
 ## Where it is going
 
@@ -37,7 +37,7 @@ You need Rust 1.92 or newer. The terminal app and headless mode also need a runn
 ```sh
 cargo install --path .
 
-# Desktop app (an empty window for now), in the current or another folder
+# Desktop app, in the current or another folder
 eay-code
 eay-code path/to/folder
 
