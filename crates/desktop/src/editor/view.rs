@@ -11,9 +11,9 @@ use super::{Document, Find};
 use crate::app::Msg;
 
 pub const LINE: f32 = 19.0;
-const FONT: f32 = 13.0;
+pub const FONT: f32 = 13.0;
 /// JetBrains Mono is 0.6 times as wide as its size.
-const CELL: f32 = 7.8;
+pub const CELL: f32 = 7.8;
 /// Between the line numbers and the text.
 const GAP: f32 = 18.0;
 /// Lines drawn above and below what is in view.

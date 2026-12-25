@@ -81,6 +81,8 @@ eay-code/
 │           ├── files.rs        Lists, reads, searches, creates, renames and trashes files
 │           ├── editor/         Text and undo, reading and saving, syntax colours, drawing
 │           ├── drafts.rs       Keeps unsaved edits for the next start
+│           ├── git.rs          Runs the user's own git and reads what it says
+│           ├── changes.rs      State of the changed files and the diff, drawn by changes_view.rs
 │           ├── jobs.rs         Runs slow file work on other threads
 │           ├── watch.rs        Reports changes on disk
 │           ├── store.rs        Remembers theme, recent folders and the state of each window
@@ -93,6 +95,8 @@ The `desktop` feature is on by default. `cargo build --no-default-features` leav
 Terminals and agents are the same thing: `terminal/` runs a program in a pseudo terminal and understands its output with `alacritty_terminal`. That happens on a thread for each terminal. The window copies what is visible once per frame, however fast the output is. eay-code draws the cells itself. This can move to eayui when another app needs it.
 
 `editor/` draws the open file the same way: only the lines in view, split into coloured pieces. The colours come from tree-sitter, with the grammars that `eay-codemap` uses. An edit moves the old colours along at once, and the file is parsed again in the background. A file is saved only if it is still the one that was read. Otherwise the window asks which version to keep.
+
+`git.rs` asks `git` for its state every two seconds and after each change that eay-code notices, on its own thread. In a repository where that is slow it asks less often. The diff is the one git makes, and only the lines in view are drawn. eayui's `DiffViewer` and `CodeDiff` are not used: they draw every line, and compare the files in their own way.
 
 `agents.rs` knows where the agents are installed and which arguments start them. It has no access to their settings.
 

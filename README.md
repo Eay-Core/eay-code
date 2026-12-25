@@ -2,7 +2,7 @@
 
 **A native coding IDE with the original Claude Code and Codex built in**, made in Rust with [eayui](https://github.com/Eay-Core/eayui). Other models are available through [eay-core](https://github.com/Eay-Core/eay-core).
 
-> **Status:** the desktop app has a file tree, an editor, terminals, and Claude Code and Codex side by side. The terminal app (`--tui`) and the headless mode work today and need a running eay-core. See the [roadmap](docs/roadmap.md).
+> **Status:** the desktop app has a file tree, an editor, git changes, terminals, and Claude Code and Codex side by side. The terminal app (`--tui`) and the headless mode work today and need a running eay-core. See the [roadmap](docs/roadmap.md).
 
 ## Where it is going
 

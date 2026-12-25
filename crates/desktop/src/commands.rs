@@ -58,6 +58,12 @@ pub enum Command {
     ReplaceAll,
     MatchCase,
     SearchFolder,
+    ShowChanges,
+    StageAll,
+    UnstageAll,
+    DiscardAll,
+    Commit,
+    SwitchBranch,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,6 +110,12 @@ pub const ALL: &[(Command, &str, Keys)] = &[
     (C::ReplaceAll, "Replace all matches", Keys::None),
     (C::MatchCase, "Find: match case", Keys::None),
     (C::SearchFolder, "Search in folder", Keys::CtrlShift("f")),
+    (C::ShowChanges, "Go to changes", Keys::CtrlShift("g")),
+    (C::StageAll, "Git: stage all", Keys::None),
+    (C::UnstageAll, "Git: unstage all", Keys::None),
+    (C::DiscardAll, "Git: discard all changes", Keys::None),
+    (C::Commit, "Git: commit staged files", Keys::None),
+    (C::SwitchBranch, "Git: switch branch", Keys::None),
     (C::CloseTab, "Close tab", Keys::Ctrl("w")),
     (C::NextTab, "Next tab", Keys::None),
     (C::PreviousTab, "Previous tab", Keys::None),

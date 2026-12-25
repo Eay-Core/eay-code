@@ -19,7 +19,7 @@
 - [x] Built-in terminal that runs a real shell, still without input methods (IME) ([#7](https://github.com/Eay-Core/eay-code/issues/7))
 - [x] The original Claude Code and Codex as default agents ([#8](https://github.com/Eay-Core/eay-code/issues/8))
 - [x] Edit, save and search files ([#5](https://github.com/Eay-Core/eay-code/issues/5))
-- [ ] Review and commit changes ([#6](https://github.com/Eay-Core/eay-code/issues/6))
+- [x] Review and commit changes ([#6](https://github.com/Eay-Core/eay-code/issues/6))
 
 ## Stage 2: chat panels
 

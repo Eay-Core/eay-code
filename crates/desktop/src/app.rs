@@ -13,12 +13,15 @@ use eayui_core::{
 };
 
 use crate::agents::{self, Agent, Found};
+use crate::changes::{can_discard, Changes};
+use crate::changes_view;
 use crate::commands::{self, Command, Panel};
 use crate::drafts::Drafts;
 use crate::editor::file::SaveError;
 use crate::editor::text::{Pos, Text};
 use crate::editor::{self, Document, Find};
 use crate::files::{self, IndexedFile};
+use crate::git::{self, Action as GitAction, FileChange, GitWatch};
 use crate::jobs::{Done, Job, Jobs, Unparsed};
 use crate::overlay::{Dialog, Overlay, Palette, PaletteKind, Pick};
 use crate::store::{Change, FolderState, PanelState, Saved, Saver, ThemeChoice};
@@ -76,6 +79,14 @@ pub enum Msg {
     /// Shows the list of agents to start.
     ChooseAgent,
     InstallAgent(Agent),
+    /// Click on a changed file.
+    Change(FileChange),
+    /// Stages the file, or unstages it.
+    Stage(FileChange),
+    Discard(FileChange),
+    OpenChanged(FileChange),
+    DiffTab,
+    CloseDiff,
     Ignore,
 }
 
@@ -84,6 +95,11 @@ impl Message for Msg {}
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Focus {
     Files,
+    /// The list of changed files.
+    Changes,
+    /// The message for a commit.
+    Message,
+    /// The open file or diff.
     Editor,
     /// The search in the open file.
     Find,
@@ -210,6 +226,9 @@ pub struct DesktopApp {
     undo_scroll: bool,
     /// How far the open file is scrolled sideways and down.
     editor_shift: (f32, f32),
+    pub(crate) changes: Changes,
+    /// Scrolls the diff by this much.
+    scroll_diff: f32,
     terminal_had_keys: bool,
     /// Where the open file was scrolled to in the last frame.
     editor_offset: (ScrollId, f32),
@@ -277,6 +296,8 @@ impl DesktopApp {
             go_to: None,
             undo_scroll: false,
             editor_shift: (0.0, 0.0),
+            changes: Changes::default(),
+            scroll_diff: 0.0,
             terminal_had_keys: false,
             editor_offset: (0, 0.0),
             show_when_listed: None,
@@ -305,8 +326,11 @@ impl DesktopApp {
         }
     }
 
+    /// The open file, unless a diff is in front of it.
     pub(crate) fn active_tab(&self) -> Option<&Tab> {
-        self.tabs.get(self.active)
+        self.tabs
+            .get(self.active)
+            .filter(|_| !self.changes.diff_shown)
     }
 
     fn apply_theme(&mut self) {
@@ -335,9 +359,10 @@ impl DesktopApp {
 
     fn open_file(&mut self, path: &Path) {
         if let Some(index) = self.tabs.iter().position(|tab| tab.path == path) {
-            self.active = index;
+            self.show_tab(index);
             return;
         }
+        self.changes.diff_shown = false;
         // Next to the current tab, where the user is looking.
         self.active = (self.active + 1).min(self.tabs.len());
         self.tabs.insert(self.active, Tab::new(path.to_path_buf()));
@@ -359,7 +384,7 @@ impl DesktopApp {
         match self.tabs.get(index) {
             Some(tab) if tab.is_changed() => {
                 let path = tab.path.clone();
-                self.active = index;
+                self.show_tab(index);
                 self.show_dialog(Dialog::Unsaved { path });
             }
             _ => self.close_tab(index),
@@ -406,12 +431,170 @@ impl DesktopApp {
         }
     }
 
+    fn active_tab_mut(&mut self) -> Option<&mut Tab> {
+        self.tabs
+            .get_mut(self.active)
+            .filter(|_| !self.changes.diff_shown)
+    }
+
     fn document(&mut self) -> Option<&mut Document> {
-        self.tabs.get_mut(self.active)?.document_mut()
+        self.active_tab_mut()?.document_mut()
+    }
+
+    fn show_tab(&mut self, index: usize) {
+        self.active = index;
+        self.changes.diff_shown = false;
+    }
+
+    /// Lets git do something after what it does already.
+    fn act(&mut self, action: GitAction) {
+        let files = match &action {
+            GitAction::Stage(files) | GitAction::Unstage(files) | GitAction::Discard(files) => {
+                Some(files)
+            }
+            _ => None,
+        };
+        if files.is_some_and(Vec::is_empty) {
+            return;
+        }
+        self.changes.waiting.push_back(action);
+        if self.changes.waiting.len() == 1 {
+            self.next_action();
+        }
+    }
+
+    fn next_action(&mut self) {
+        if let (Some(action), Some(status)) = (self.changes.waiting.front(), &self.changes.status) {
+            self.jobs.run(Job::Git(status.top.clone(), action.clone()));
+        } else {
+            self.changes.waiting.clear();
+        }
+    }
+
+    fn acted(&mut self, action: &GitAction, result: Result<(), String>) {
+        self.changes.waiting.pop_front();
+        match (action, result) {
+            (_, Err(error)) => {
+                // The rest was asked for with a success of this one in mind.
+                self.changes.waiting.clear();
+                self.notice = Some(error);
+            }
+            (GitAction::Commit(message), Ok(())) if self.changes.message.trim() == message => {
+                self.changes.message.clear();
+            }
+            _ => {}
+        }
+        self.next_action();
+        if let Some(watch) = &self.changes.watch {
+            watch.look();
+        }
+    }
+
+    fn show_change(&mut self, entry: FileChange) {
+        self.changes.show_diff(entry);
+        self.read_diff();
+    }
+
+    fn read_diff(&mut self) {
+        if let (Some(diff), Some(status)) = (&self.changes.diff, &self.changes.status) {
+            let job = Job::Diff(status.top.clone(), diff.entry.clone());
+            self.jobs.run(job);
+        }
+    }
+
+    fn open_changed(&mut self, entry: &FileChange) {
+        if let Some(path) = self.changed_path(entry) {
+            self.open_file(&path);
+            self.focus = Focus::Editor;
+        }
+    }
+
+    fn changed_path(&self, entry: &FileChange) -> Option<PathBuf> {
+        let top = &self.changes.status.as_ref()?.top;
+        // The way git writes the folder can differ from the way the tree does.
+        let top = self
+            .root()
+            .ancestors()
+            .find(|folder| *folder == top)
+            .unwrap_or(top);
+        let join = |path: PathBuf, part| path.join(part);
+        Some(entry.path.split('/').fold(top.to_path_buf(), join))
+    }
+
+    fn ask_to_discard(&mut self, mut entries: Vec<FileChange>) {
+        entries.retain(can_discard);
+        if !entries.is_empty() {
+            self.show_dialog(Dialog::Discard(entries));
+        }
+    }
+
+    fn change_key(&mut self, key: NamedKey) {
+        let step = match key {
+            NamedKey::ArrowDown => 1,
+            NamedKey::ArrowUp => -1,
+            NamedKey::Home => isize::MIN / 2,
+            NamedKey::End => isize::MAX / 2,
+            NamedKey::PageUp | NamedKey::PageDown => return self.diff_key(key),
+            _ => {
+                let Some(entry) = self.changes.selected.clone() else {
+                    return;
+                };
+                match key {
+                    NamedKey::Enter => self.open_changed(&entry),
+                    NamedKey::Space => self.update(Msg::Stage(entry)),
+                    NamedKey::Delete => self.ask_to_discard(vec![entry]),
+                    _ => {}
+                }
+                return;
+            }
+        };
+        self.changes.move_by(step);
+        if let Some(entry) = self.changes.selected.clone() {
+            self.show_change(entry);
+        }
+        self.reveal_row = true;
+    }
+
+    fn diff_key(&mut self, key: NamedKey) {
+        let height = view::Sizes::of(self, self.window).editor_height;
+        let page = changes_view::diff_height(height) - editor::view::LINE;
+        self.scroll_diff = match key {
+            NamedKey::ArrowDown => editor::view::LINE,
+            NamedKey::ArrowUp => -editor::view::LINE,
+            NamedKey::PageDown => page,
+            NamedKey::PageUp => -page,
+            NamedKey::Home => f32::MIN,
+            NamedKey::End => f32::MAX,
+            _ => return,
+        };
+    }
+
+    fn prepare_diff(&mut self, arena: &mut UiArena) {
+        let scroll = changes_view::DIFF_SCROLL;
+        let by = std::mem::take(&mut self.scroll_diff);
+        let height = view::Sizes::of(self, self.window).editor_height;
+        let Some(diff) = &self.changes.diff else {
+            return;
+        };
+        if let Some(Ok(lines)) = &diff.lines {
+            let all = lines.len() as f32 * editor::view::LINE;
+            let last = (all - changes_view::diff_height(height)).max(0.0);
+            if by != 0.0 {
+                // eayui has already scrolled for a page key when the pointer is over the diff.
+                let from = self.editor_offset.1.min(last);
+                arena.set_scroll_offset(scroll, (from + by).clamp(0.0, last));
+            }
+        } else {
+            arena.set_scroll_offset(scroll, 0.0);
+        }
+        self.editor_offset = (scroll, arena.scroll_offset(scroll));
     }
 
     /// Runs a step of the search with an up to date list of matches.
     fn with_find(&mut self, step: impl FnOnce(&mut Find, &Path, &mut Document)) {
+        if self.changes.diff_shown {
+            return;
+        }
         let Some(tab) = self.tabs.get_mut(self.active) else {
             return;
         };
@@ -535,7 +718,37 @@ impl DesktopApp {
                     }
                     self.list_around(&path);
                 }
-                Done::Changed(paths) => self.files_changed(&paths),
+                Done::Changed(paths) => {
+                    self.files_changed(&paths);
+                    if let Some(watch) = &self.changes.watch {
+                        watch.look();
+                    }
+                }
+                Done::Status(status) => {
+                    self.changes.set_status(status);
+                    self.read_diff();
+                }
+                Done::Diffed(entry, lines) => {
+                    if let Some(diff) = self.changes.diff.as_mut().filter(|d| d.entry == entry) {
+                        let longest = |lines: &Vec<git::Line>| {
+                            let columns = lines.iter().map(|line| terminal_width(&line.text));
+                            columns.max().unwrap_or(0)
+                        };
+                        diff.columns = lines.as_ref().map_or(0, longest);
+                        diff.lines = Some(lines);
+                    }
+                }
+                Done::Branches(result) => match (result, &mut self.overlay) {
+                    (Ok(branches), Overlay::Palette(palette))
+                        if palette.kind == PaletteKind::Branches =>
+                    {
+                        palette.branches = branches;
+                        self.search();
+                    }
+                    (Err(error), _) => self.notice = Some(error),
+                    _ => {}
+                },
+                Done::Acted(action, result) => self.acted(&action, result),
                 Done::FoundAgents(found) => self.found_agents = Some(found),
             }
         }
@@ -610,16 +823,18 @@ impl DesktopApp {
                     self.read(index);
                 }
             }
+            Command::CloseTab if self.changes.diff_shown => self.changes.close_diff(),
             Command::CloseTab => self.ask_to_close(self.active),
             Command::NextTab if !self.tabs.is_empty() => {
-                self.active = (self.active + 1) % self.tabs.len();
+                self.show_tab((self.active + 1) % self.tabs.len());
             }
             Command::PreviousTab if !self.tabs.is_empty() => {
-                self.active = (self.active + self.tabs.len() - 1) % self.tabs.len();
+                self.show_tab((self.active + self.tabs.len() - 1) % self.tabs.len());
             }
             Command::NextTab | Command::PreviousTab => {}
             Command::FocusFiles => {
                 self.files.open = true;
+                self.changes.open = false;
                 self.focus = Focus::Files;
                 if self.tree.selected_index().is_none() {
                     self.tree.move_by(0);
@@ -670,6 +885,7 @@ impl DesktopApp {
                 self.agent_picked = true;
             }
             Command::SendFile => self.send_file(),
+            Command::Save if self.changes.diff_shown => {}
             Command::Save => self.save(self.active),
             Command::SaveAll => {
                 for index in 0..self.tabs.len() {
@@ -688,6 +904,46 @@ impl DesktopApp {
             Command::ReplaceAll => self.with_find(|find, _, document| find.replace_all(document)),
             Command::MatchCase => self.find.exact_case = !self.find.exact_case,
             Command::SearchFolder => self.show_palette(PaletteKind::Search),
+            Command::ShowChanges => {
+                self.files.open = true;
+                self.changes.open = true;
+                self.focus = Focus::Changes;
+                if self.changes.selected.is_none() {
+                    self.changes.move_by(0);
+                }
+                self.reveal_row = true;
+            }
+            Command::StageAll => self.act(GitAction::Stage(self.changes.all(false))),
+            Command::UnstageAll => self.act(GitAction::Unstage(self.changes.all(true))),
+            Command::DiscardAll => self.ask_to_discard(self.changes.all(false)),
+            Command::Commit => {
+                let message = self.changes.message.trim().to_string();
+                let missing = if self.changes.all(true).is_empty() {
+                    Some("Stage the files for the commit first.")
+                } else {
+                    message
+                        .is_empty()
+                        .then_some("Write a message for the commit first.")
+                };
+                match missing {
+                    Some(missing) => {
+                        self.run(Command::ShowChanges);
+                        self.notice = Some(missing.into());
+                    }
+                    // A second click must not start a second commit.
+                    None if self.changes.waiting.is_empty() => {
+                        self.notice = None;
+                        self.act(GitAction::Commit(message));
+                    }
+                    None => {}
+                }
+            }
+            Command::SwitchBranch => {
+                if let Some(status) = &self.changes.status {
+                    self.jobs.run(Job::Branches(status.top.clone()));
+                    self.show_palette(PaletteKind::Branches);
+                }
+            }
         }
     }
 
@@ -779,13 +1035,22 @@ impl DesktopApp {
             let document = tab.document()?;
             let selection = document.text.selection;
             let (start, end) = (selection.start(), selection.end());
-            (self.focus != Focus::Files && !selection.is_empty()).then(|| {
-                let lines = (start.line + 1, end.line + 1);
-                agents::code(self.root(), &tab.path, lines, &document.text.selected())
-            })
+            (!matches!(self.focus, Focus::Files | Focus::Changes) && !selection.is_empty()).then(
+                || {
+                    let lines = (start.line + 1, end.line + 1);
+                    agents::code(self.root(), &tab.path, lines, &document.text.selected())
+                },
+            )
         });
+        let changed = match (self.focus, &self.changes.diff) {
+            (Focus::Changes, _) => self.changes.selected.as_ref(),
+            (_, Some(diff)) if self.changes.diff_shown => Some(&diff.entry),
+            _ => None,
+        };
+        let changed = changed.and_then(|entry| self.changed_path(entry));
         let path = match self.focus {
             Focus::Files => self.tree.selected(),
+            _ if changed.is_some() => changed.as_deref(),
             _ => self.active_tab().map(|tab| tab.path.as_path()),
         };
         let mention = path.map(|path| agents::mention(self.root(), path));
@@ -929,6 +1194,7 @@ impl DesktopApp {
                 self.go_to = Some((path, line, bytes));
             }
             Pick::Folder(path) => self.open_folder(&path),
+            Pick::Branch(branch) => self.act(GitAction::Switch(branch)),
         }
     }
 
@@ -983,6 +1249,11 @@ impl DesktopApp {
                     self.save(index);
                 }
                 return;
+            }
+            Dialog::Discard(entries) => {
+                let entries = std::mem::take(entries);
+                self.overlay = Overlay::None;
+                return self.act(GitAction::Discard(entries));
             }
             Dialog::Delete { path, .. } => {
                 self.jobs.run(Job::Trash(path.clone()));
@@ -1117,6 +1388,9 @@ impl DesktopApp {
         let room = view::Sizes::of(self, self.window).code_room(self);
         let undo_scroll = std::mem::take(&mut self.undo_scroll);
         let old = self.editor_offset;
+        if self.changes.diff_shown {
+            return self.prepare_diff(arena);
+        }
         let Some(tab) = self.tabs.get_mut(self.active) else {
             return;
         };
@@ -1194,11 +1468,16 @@ impl DesktopApp {
     #[cfg(test)]
     pub fn is_idle(&self) -> bool {
         self.jobs.is_idle()
+            && self.changes.waiting.is_empty()
             && self
                 .tabs
                 .iter()
                 .all(|tab| tab.document().is_none_or(|document| document.is_idle()))
     }
+}
+
+fn terminal_width(text: &str) -> usize {
+    unicode_width::UnicodeWidthStr::width(text)
 }
 
 fn is_digit(key: &str) -> bool {
@@ -1236,6 +1515,8 @@ impl EayApp for DesktopApp {
                 self.notice = Some(format!("Changes on disk are not noticed: {error}"));
             }
         }
+        let report = self.jobs.status_reporter();
+        self.changes.watch = Some(GitWatch::new(self.root().to_path_buf(), report));
         self.settle();
         self.run(Command::Refresh);
     }
@@ -1257,10 +1538,23 @@ impl EayApp for DesktopApp {
                 self.show_palette(PaletteKind::FileActions(view::name_of(&path)));
             }
             Msg::Tab(index) => {
-                self.active = index.min(self.tabs.len().saturating_sub(1));
+                self.show_tab(index.min(self.tabs.len().saturating_sub(1)));
                 self.focus = Focus::Editor;
             }
             Msg::CloseTab(index) => self.ask_to_close(index),
+            Msg::Change(entry) => {
+                self.focus = Focus::Changes;
+                self.show_change(entry);
+            }
+            Msg::Stage(entry) if entry.staged => self.act(GitAction::Unstage(vec![entry])),
+            Msg::Stage(entry) => self.act(GitAction::Stage(vec![entry])),
+            Msg::Discard(entry) => self.ask_to_discard(vec![entry]),
+            Msg::OpenChanged(entry) => self.open_changed(&entry),
+            Msg::DiffTab => {
+                self.changes.diff_shown = self.changes.diff.is_some();
+                self.focus = Focus::Editor;
+            }
+            Msg::CloseDiff => self.changes.close_diff(),
             Msg::DropEdits => {
                 if let Overlay::Dialog(Dialog::Unsaved { path }) = &self.overlay {
                     let path = path.clone();
@@ -1346,6 +1640,8 @@ impl EayApp for DesktopApp {
     fn on_field_focus(&mut self, field: u64, focused: bool) {
         if focused && matches!(field, view::FIND_FIELD | view::REPLACE_FIELD) {
             self.focus = Focus::Find;
+        } else if focused && field == changes_view::MESSAGE_FIELD {
+            self.focus = Focus::Message;
         }
     }
 
@@ -1357,6 +1653,10 @@ impl EayApp for DesktopApp {
             }
             view::REPLACE_FIELD => {
                 self.find.new = text.to_string();
+                return;
+            }
+            changes_view::MESSAGE_FIELD => {
+                self.changes.message = text.to_string();
                 return;
             }
             _ => {}
@@ -1478,9 +1778,11 @@ impl EayApp for DesktopApp {
                     self.run(Command::FindNext);
                 }
                 (NamedKey::ArrowUp, Focus::Find) => self.run(Command::FindPrevious),
+                (_, Focus::Editor) if self.changes.diff_shown => self.diff_key(key),
+                (_, Focus::Changes) => self.change_key(key),
                 (NamedKey::F3, _) | (_, Focus::Editor) => self.editor_key(key, modifiers),
                 (_, Focus::Files) => self.tree_key(key),
-                (_, Focus::Find | Focus::Terminal(_)) => {}
+                (_, Focus::Find | Focus::Message | Focus::Terminal(_)) => {}
             },
         }
         self.settle();
@@ -1504,7 +1806,7 @@ impl EayApp for DesktopApp {
             key.parse::<usize>(),
         ) {
             if number <= self.tabs.len() {
-                self.active = number - 1;
+                self.show_tab(number - 1);
                 self.focus = Focus::Editor;
             }
         }
@@ -1542,7 +1844,13 @@ impl EayApp for DesktopApp {
         if std::mem::take(&mut self.reveal_row) {
             // Enter now belongs to the tree and no longer to a button reached with Tab.
             arena.set_keyboard_focus_visible(false);
-            if let Some(index) = self.tree.selected_index() {
+            if self.changes.open {
+                if let Some(index) = self.changes.selected_index() {
+                    let height = changes_view::list_height(window.1);
+                    let list = changes_view::LIST_SCROLL;
+                    virtual_reveal(arena, list, index, view::ROW, 0.0, height);
+                }
+            } else if let Some(index) = self.tree.selected_index() {
                 let height = view::tree_height(window.1);
                 virtual_reveal(arena, view::TREE_SCROLL, index, view::ROW, 0.0, height);
             }
@@ -1562,6 +1870,9 @@ impl EayApp for DesktopApp {
                     height,
                 );
             }
+        }
+        if self.focus != Focus::Message || !matches!(self.overlay, Overlay::None) {
+            arena.blur_auto_field(changes_view::MESSAGE_FIELD);
         }
         self.prepare_editor(arena);
     }

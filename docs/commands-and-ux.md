@@ -25,8 +25,8 @@ Sections 1 to 4 describe the terminal app and headless mode, which work today.
 
 | Area | Now | Planned |
 | :--- | :--- | :--- |
-| Left | File tree | Changed files ([#6](https://github.com/Eay-Core/eay-code/issues/6)) |
-| Middle | Tabs to edit files | Diffs ([#6](https://github.com/Eay-Core/eay-code/issues/6)) |
+| Left | File tree, or the changes in git | |
+| Middle | Tabs to edit files, and the diff of a changed file | |
 | Right | Claude Code, Codex and EAY in tabs | EAY in the window itself ([#10](https://github.com/Eay-Core/eay-code/issues/10)) |
 | Bottom | Terminals in tabs | |
 
@@ -46,6 +46,7 @@ It does not need eay-core. On macOS, use `Cmd` in place of `Ctrl`.
 | `Ctrl+W` | Close tab |
 | `Ctrl+1` to `Ctrl+9` | Go to that tab |
 | `Ctrl+Shift+E` / `Ctrl+E` | Move the keyboard to the file tree / the open file |
+| `Ctrl+Shift+G` | Move the keyboard to the changes in git |
 | `Ctrl+Shift+J` / `Ctrl+Shift+A` | Move the keyboard to the terminal / the agent, and start one if there is none |
 | `Ctrl+Shift+T` | New terminal |
 | `Ctrl+Shift+L` | Type the selected code, or the path of the open or selected file, into the agent |
@@ -61,6 +62,14 @@ In the file tree, the arrow keys move and open folders, `Enter` opens a file, `F
 - Bash, C, C++, CSS, Dart, Go, HTML, Java, JavaScript, JSON, Markdown, PHP, Python, Rust, TOML, TypeScript and YAML have colours.
 - Files over 10 MB are read-only, and only the first 50 MB are shown. Binary files show their bytes, read-only.
 - The search in the folder skips files that git ignores, files over 2 MB and files that are not UTF-8. It shows up to 500 places.
+
+### Git
+
+- **Changes** next to the file tree lists what is staged and what is not. It follows what agents and other programs do.
+- A click, or the arrow keys, show the diff. `Space` stages or unstages the file, `Enter` opens it, and `Delete` discards its changes. `PageUp` and `PageDown` scroll the diff.
+- Discarding asks first and names the files. A new file goes to the trash. Other changes that are not staged are lost.
+- The branch is in the status bar. A click there switches it.
+- eay-code runs your own `git`, with your settings, hooks and signing. It commits only when you press **Commit**, and never pushes.
 
 ### Terminals
 

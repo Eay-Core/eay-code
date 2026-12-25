@@ -2,10 +2,13 @@
 
 mod agents;
 mod app;
+mod changes;
+mod changes_view;
 mod commands;
 mod drafts;
 mod editor;
 mod files;
+mod git;
 mod jobs;
 mod overlay;
 mod store;

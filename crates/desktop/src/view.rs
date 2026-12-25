@@ -14,8 +14,10 @@ use eayui_core::{
 
 use crate::agents::Agent;
 use crate::app::{Content, DesktopApp, Focus, Msg, Tab};
+use crate::changes_view;
 use crate::commands::{shortcut, Command, Panel};
 use crate::editor::{self, Document};
+use crate::git::Kind;
 use crate::overlay::{Dialog, Overlay, Palette, PaletteKind};
 use crate::terminal::{self, Life};
 use crate::tree::{Row, RowKind};
@@ -33,13 +35,15 @@ pub const FIELD: u64 = 1;
 pub const FIND_FIELD: u64 = 2;
 pub const REPLACE_FIELD: u64 = 3;
 /// Height of a line of controls above the open file.
-const BAR: f32 = 42.0;
+pub const BAR: f32 = 42.0;
 
 pub const MIN_PANEL: f32 = 120.0;
 pub const MAX_PANEL: f32 = 1600.0;
 const MIN_EDITOR: (f32, f32) = (220.0, 120.0);
 const HEADER: f32 = 34.0;
 const STATUS: f32 = 26.0;
+/// The question before changes are discarded names this many files.
+const MAX_NAMES: usize = 20;
 const LINE_GRIP: f32 = 5.0;
 
 pub fn name_of(path: &Path) -> String {
@@ -196,7 +200,7 @@ pub fn window(app: &DesktopApp, arena: &mut UiArena, theme: &EayTheme) -> NodeId
 }
 
 /// A scrolling list that builds only the rows in view.
-fn rows(
+pub fn rows(
     arena: &mut UiArena,
     scroll: ScrollId,
     count: usize,
@@ -243,7 +247,7 @@ fn rows(
         .build(arena)
 }
 
-fn line_text(arena: &mut UiArena, node: NodeId) -> NodeId {
+pub fn line_text(arena: &mut UiArena, node: NodeId) -> NodeId {
     let node = text_no_wrap(arena, node);
     div()
         .row()
@@ -292,7 +296,7 @@ fn header(arena: &mut UiArena, theme: &EayTheme, title: &str, buttons: Vec<NodeI
         .build(arena)
 }
 
-fn hint(arena: &mut UiArena, theme: &EayTheme, message: &str) -> NodeId {
+pub fn hint(arena: &mut UiArena, theme: &EayTheme, message: &str) -> NodeId {
     let message = text(
         arena,
         message,
@@ -357,7 +361,37 @@ fn files_panel(app: &DesktopApp, arena: &mut UiArena, theme: &EayTheme, width: f
             Command::Refresh,
         ),
     ];
-    let head = header(arena, theme, &name_of(app.root()), buttons);
+    let changes = &app.changes;
+    let head = if changes.status.is_some() || changes.open {
+        let buttons = if changes.open { Vec::new() } else { buttons };
+        let count = match changes.count() {
+            0 => "Changes".to_string(),
+            count => format!("Changes {count}"),
+        };
+        let sides = [
+            (name_of(app.root()), !changes.open, Command::FocusFiles),
+            (count, changes.open, Command::ShowChanges),
+        ]
+        .map(|(label, active, command)| side_tab(arena, theme, label, active, command));
+        let room = div().row().grow(1.0).min_w(0.0).build(arena);
+        let children = sides.into_iter().chain([room]).chain(buttons).collect();
+        tab_bar(arena, theme, children)
+    } else {
+        header(arena, theme, &name_of(app.root()), buttons)
+    };
+    if changes.open {
+        let mut children = vec![head];
+        children.extend(changes_view::panel(app, arena, theme));
+        return div()
+            .col()
+            .w(width)
+            .h_full()
+            .shrink_0()
+            .clip()
+            .bg(theme.colors.surface)
+            .children(children)
+            .build(arena);
+    }
     let selected = app.tree.selected_index();
     let tree = app.tree.rows();
     let list = rows(
@@ -392,6 +426,37 @@ fn files_panel(app: &DesktopApp, arena: &mut UiArena, theme: &EayTheme, width: f
         .bg(theme.colors.surface)
         .children([head, list])
         .build(arena)
+}
+
+fn side_tab(
+    arena: &mut UiArena,
+    theme: &EayTheme,
+    label: String,
+    active: bool,
+    command: Command,
+) -> NodeId {
+    let c = &theme.colors;
+    let color = if active { c.text } else { c.text_muted };
+    let line = if active {
+        c.accent
+    } else {
+        c.accent.with_alpha(0.0)
+    };
+    let short = text(arena, label.as_str(), color, theme.type_scale.small);
+    let short = line_text(arena, short);
+    let tab = div()
+        .row()
+        .h_full()
+        .min_w(0.0)
+        .items_center()
+        .px(10.0)
+        .hover_bg(c.hover)
+        .border_bottom(2.0, line)
+        .cursor(CursorStyle::Pointer)
+        .accessible(Accessible::new(AccessRole::Tab, label).selected(active))
+        .on_click(Msg::Run(command))
+        .child(short);
+    tab.build(arena)
 }
 
 fn tree_row(
@@ -617,10 +682,18 @@ fn tab_strip(app: &DesktopApp, arena: &mut UiArena, theme: &EayTheme) -> NodeId 
     let labels = app.tabs.iter().enumerate().map(|(index, tab)| TabLabel {
         name: tab.name(),
         changed: tab.is_changed(),
-        active: index == app.active,
+        active: index == app.active && !app.changes.diff_shown,
         open: Msg::Tab(index),
         close: Msg::CloseTab(index),
     });
+    let diff = app.changes.diff.as_ref().map(|diff| TabLabel {
+        name: format!("{} (changes)", name_of(Path::new(&diff.entry.path))),
+        changed: false,
+        active: app.changes.diff_shown,
+        open: Msg::DiffTab,
+        close: Msg::CloseDiff,
+    });
+    let labels = labels.chain(diff);
     let tabs = tabs(arena, theme, TABS_SCROLL, labels);
     tab_bar(arena, theme, vec![tabs])
 }
@@ -758,7 +831,7 @@ fn bars(app: &DesktopApp) -> usize {
         + usize::from(app.find.open && app.find.replacing)
 }
 
-fn bar(arena: &mut UiArena, theme: &EayTheme, children: Vec<NodeId>) -> NodeId {
+pub fn bar(arena: &mut UiArena, theme: &EayTheme, children: Vec<NodeId>) -> NodeId {
     div()
         .row()
         .w_full()
@@ -774,7 +847,7 @@ fn bar(arena: &mut UiArena, theme: &EayTheme, children: Vec<NodeId>) -> NodeId {
         .build(arena)
 }
 
-fn small_button(
+pub fn small_button(
     arena: &mut UiArena,
     theme: &EayTheme,
     label: &str,
@@ -881,7 +954,13 @@ fn replace_bar(app: &DesktopApp, arena: &mut UiArena, theme: &EayTheme) -> NodeI
 }
 
 fn editor(app: &DesktopApp, arena: &mut UiArena, theme: &EayTheme, sizes: Sizes) -> NodeId {
+    let diff = app.changes.diff.as_ref();
     let content = match app.active_tab() {
+        None if app.changes.diff_shown && diff.is_some() => {
+            let height = sizes.editor_height;
+            let view = |diff| changes_view::diff(diff, arena, theme, sizes.editor_width, height);
+            diff.map(view).unwrap_or_default()
+        }
         None => {
             let keys = shortcut(Command::QuickOpen).unwrap_or_default();
             hint(
@@ -962,6 +1041,16 @@ fn status_bar(app: &DesktopApp, arena: &mut UiArena, theme: &EayTheme) -> NodeId
     );
     let about = text_no_wrap(arena, about);
     let about = div().row().shrink_0().px(10.0).child(about).build(arena);
+    let branch = app.changes.status.as_ref().map(|status| {
+        let button = Button::new(status.branch.as_str())
+            .a11y_label(format!("Branch {}. Switch branch", status.branch))
+            .leading_icon(IconKind::GitBranch)
+            .variant(ButtonVariant::Ghost)
+            .size(ButtonSize::Xs)
+            .on_click(Msg::Run(Command::SwitchBranch))
+            .build(arena, theme);
+        div().row().shrink_0().child(button).build(arena)
+    });
     let buttons = [
         (IconKind::PanelLeft, "Files", Panel::Files),
         (IconKind::PanelBottom, "Terminal", Panel::Terminal),
@@ -979,7 +1068,7 @@ fn status_bar(app: &DesktopApp, arena: &mut UiArena, theme: &EayTheme) -> NodeId
         .pr(6.0)
         .bg(c.surface)
         .border_top(1.0, c.border)
-        .children([message, about].into_iter().chain(buttons))
+        .children([message, about].into_iter().chain(branch).chain(buttons))
         .build(arena)
 }
 
@@ -988,6 +1077,7 @@ fn palette_view(palette: &Palette, arena: &mut UiArena, theme: &EayTheme) -> Nod
     let hint_text = match palette.kind {
         PaletteKind::Files => "Name of a file",
         PaletteKind::Recent => "Name of a folder",
+        PaletteKind::Branches => "Name of a branch",
         PaletteKind::Search => "Text in any file. A capital letter matches the exact case",
         _ => "Name of a command",
     };
@@ -1172,6 +1262,39 @@ fn dialog_view(dialog: &Dialog, arena: &mut UiArena, theme: &EayTheme) -> NodeId
             "Save",
             ButtonVariant::Primary,
         ),
+        Dialog::Discard(entries) => {
+            let names = |new: bool| {
+                let same = entries.iter().filter(|e| (e.kind == Kind::New) == new);
+                let names: Vec<&str> = same.map(|entry| entry.path.as_str()).collect();
+                // The rest would not fit in the window.
+                let more = names.len().saturating_sub(MAX_NAMES);
+                let mut list = names[..names.len() - more].join(", ");
+                if more > 0 {
+                    list.push_str(&format!(" and {more} more"));
+                }
+                list
+            };
+            let mut about = Vec::new();
+            for (list, what) in [
+                (names(false), "These changes are lost for good"),
+                (names(true), "These new files go to the trash"),
+            ] {
+                if !list.is_empty() {
+                    about.push(format!("{what}: {list}."));
+                }
+            }
+            let title = match &entries[..] {
+                [one] => format!("Discard the changes to {}?", name_of(Path::new(&one.path))),
+                many => format!("Discard the changes to {} files?", many.len()),
+            };
+            (
+                title,
+                about.join(" "),
+                None,
+                "Discard",
+                ButtonVariant::Danger,
+            )
+        }
         Dialog::Delete { path, is_folder } => (
             format!("Move {} to the trash?", name_of(path)),
             if *is_folder {

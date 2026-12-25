@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use crate::commands::{self, Command};
 use crate::files::{search, IndexedFile, Match};
+use crate::git::{Branch, FileChange};
 use crate::view::name_of;
 
 /// More matches than this do not help anyone.
@@ -23,6 +24,8 @@ pub enum PaletteKind {
     Recent,
     /// Text in the files of the folder.
     Search,
+    /// Branches of the repository.
+    Branches,
     /// What can be done with the selected file, which has this name.
     FileActions(String),
 }
@@ -33,6 +36,7 @@ pub enum Pick {
     File(String),
     Command(Command),
     Folder(PathBuf),
+    Branch(Branch),
     /// A file, a line, and the first and last byte in it.
     Place(String, usize, (usize, usize)),
 }
@@ -51,6 +55,8 @@ pub struct Palette {
     pub query: String,
     pub items: Vec<Item>,
     pub selected: usize,
+    /// All of them, for the palette that lists branches.
+    pub branches: Vec<Branch>,
 }
 
 impl Palette {
@@ -60,6 +66,7 @@ impl Palette {
             query: String::new(),
             items: Vec::new(),
             selected: 0,
+            branches: Vec::new(),
         }
     }
 
@@ -69,6 +76,7 @@ impl Palette {
             PaletteKind::Commands => "Commands",
             PaletteKind::Recent => "Recent folders",
             PaletteKind::Search => "Search in folder",
+            PaletteKind::Branches => "Switch branch",
             PaletteKind::FileActions(name) => name,
         }
     }
@@ -112,6 +120,16 @@ impl Palette {
                 .collect(),
             // Comes from the background, see `show_found`.
             PaletteKind::Search => return,
+            PaletteKind::Branches => self
+                .branches
+                .iter()
+                .filter(|branch| branch.name.to_lowercase().contains(&query))
+                .map(|branch| Item {
+                    label: branch.name.clone(),
+                    detail: if branch.remote { "on the server" } else { "" }.to_string(),
+                    pick: Pick::Branch(branch.clone()),
+                })
+                .collect(),
             PaletteKind::Recent => recent
                 .iter()
                 .filter(|path| path.to_string_lossy().to_lowercase().contains(&query))
@@ -165,6 +183,8 @@ pub enum Dialog {
     Unsaved {
         path: PathBuf,
     },
+    /// Undoing changes that are in no commit.
+    Discard(Vec<FileChange>),
 }
 
 impl Dialog {
@@ -190,7 +210,10 @@ impl Dialog {
     }
 
     pub fn has_name(&self) -> bool {
-        !matches!(self, Self::Delete { .. } | Self::Unsaved { .. })
+        !matches!(
+            self,
+            Self::Delete { .. } | Self::Unsaved { .. } | Self::Discard(_)
+        )
     }
 
     pub fn set_name(&mut self, text: &str) {

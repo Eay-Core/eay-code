@@ -16,6 +16,7 @@ use crate::editor::file::{save, SaveError};
 use crate::editor::syntax::Syntax;
 use crate::editor::Document;
 use crate::files::{self, Entry, IndexedFile, Match};
+use crate::git::{self, Action, Branch, FileChange, Line, Status};
 
 /// More places than this do not help anyone.
 const MAX_FOUND: usize = 500;
@@ -41,6 +42,10 @@ pub enum Job {
     Index(PathBuf),
     Trash(PathBuf),
     FindAgents,
+    /// These start with the folder of the repository.
+    Diff(PathBuf, FileChange),
+    Branches(PathBuf),
+    Git(PathBuf, Action),
 }
 
 /// A document gives out one of these at a time, so any two for the same file are the same job.
@@ -60,6 +65,10 @@ impl std::hash::Hash for Unparsed {
 }
 
 pub enum Done {
+    Status(Option<Status>),
+    Diffed(FileChange, Result<Vec<Line>, String>),
+    Branches(Result<Vec<Branch>, String>),
+    Acted(Action, Result<(), String>),
     Parsed(PathBuf, Option<Syntax>),
     Listed(PathBuf, Result<Vec<Entry>, String>),
     Read(PathBuf, io::Result<Box<Document>>),
@@ -136,6 +145,12 @@ impl Jobs {
                 Job::Index(root) => Done::Indexed(files::index(root)),
                 Job::Trash(path) => Done::Trashed(path.clone(), files::move_to_trash(path)),
                 Job::FindAgents => Done::FoundAgents(Agent::find_all()),
+                Job::Diff(top, entry) => Done::Diffed(entry.clone(), git::diff(top, entry)),
+                Job::Branches(top) => Done::Branches(git::branches(top)),
+                Job::Git(top, action) => {
+                    let trash = |path: &Path| files::move_to_trash(path);
+                    Done::Acted(action.clone(), git::act(top, action, trash))
+                }
             };
             report(Some(job), done);
         });
@@ -157,11 +172,17 @@ impl Jobs {
         move |paths| report(None, Done::Changed(paths))
     }
 
+    /// A callback for [`GitWatch`](crate::git::GitWatch).
+    pub fn status_reporter(&self) -> impl Fn(Option<Status>) + Send + 'static {
+        let report = self.reporter();
+        move |status| report(None, Done::Status(status))
+    }
+
     pub fn next_result(&mut self) -> Option<Done> {
         let (job, done) = self.incoming.try_recv().ok()?;
         if let Some(job) = job {
             if self.running.remove(&job) == Some(true)
-                && !matches!(job, Job::Trash(_) | Job::Save { .. })
+                && !matches!(job, Job::Trash(_) | Job::Save { .. } | Job::Git(..))
             {
                 self.run(job);
             }

@@ -55,7 +55,8 @@ impl Window {
             }
             assert!(
                 started.elapsed() < Duration::from_secs(20),
-                "no {what}, the terminal shows:\n{}",
+                "no {what}, but {:?}, and in the terminal:\n{}",
+                self.ui.app().notice,
                 terminal_text(self, Panel::Terminal)
             );
             std::thread::sleep(Duration::from_millis(5));
@@ -703,4 +704,140 @@ fn the_default_agent_is_remembered() {
     drop(window);
     let window = Window::open(&root(&dir), Some(store));
     assert_eq!(window.ui.app().default_agent, Agent::Codex);
+}
+
+/// Like `sample`, in a repository where everything is committed.
+fn repository() -> (tempfile::TempDir, PathBuf) {
+    let dir = sample();
+    let root = root(&dir);
+    for args in [
+        &["init", "--quiet", "--initial-branch=main"][..],
+        &["config", "user.name", "Test"],
+        &["config", "user.email", "test@example.com"],
+        &["config", "commit.gpgsign", "false"],
+        &["config", "core.autocrlf", "false"],
+        &["add", "."],
+        &["commit", "--quiet", "-m", "first"],
+        &["branch", "work"],
+    ] {
+        git(&root, args);
+    }
+    (dir, root)
+}
+
+fn git(root: &Path, args: &[&str]) -> String {
+    let mut command = std::process::Command::new("git");
+    let output = command.arg("-C").arg(root).args(args).output().unwrap();
+    assert!(output.status.success(), "{args:?}: {output:?}");
+    String::from_utf8(output.stdout).unwrap()
+}
+
+impl Window {
+    /// Waits until the list of changes is `expected`: the staged files, then the others.
+    fn wait_for_changes(&mut self, staged: &[&str], unstaged: &[&str]) {
+        self.settle();
+        self.wait("the right list of changes", |w| {
+            let changes = &w.ui.app().changes;
+            let same = |side, expected: &[&str]| {
+                let files = changes.all(side).into_iter().map(|file| file.path);
+                changes.status.is_some() && files.eq(expected.iter().copied())
+            };
+            same(true, staged) && same(false, unstaged)
+        });
+    }
+}
+
+#[test]
+fn changes_are_staged_and_committed() {
+    let (_dir, root) = repository();
+    let mut window = Window::open(&root, None);
+    window.wait_for_changes(&[], &[]);
+    // As an agent would, while the window is open.
+    fs::write(root.join("notes.txt"), "remember the bread\n").unwrap();
+    fs::write(root.join("src/new.rs"), "// new\n").unwrap();
+    window.wait_for_changes(&[], &["notes.txt", "src/new.rs"]);
+
+    window.ctrl_shift("g");
+    window.key(NamedKey::Home);
+    window.wait("the diff", |w| {
+        w.shows("- remember the milk") && w.shows("+ remember the bread")
+    });
+    window.key(NamedKey::Space);
+    window.wait_for_changes(&["notes.txt"], &["src/new.rs"]);
+    window.command("Git: commit");
+    assert!(window.shows("Write a message for the commit first."));
+    assert_eq!(git(&root, &["rev-list", "--count", "HEAD"]).trim(), "1");
+
+    let field = crate::changes_view::MESSAGE_FIELD;
+    window.ui.app_mut().on_field_change(field, "Buy bread");
+    window.ui.render();
+    assert!(window.ui.click("Commit 1 file"));
+    window.wait_for_changes(&[], &["src/new.rs"]);
+    assert_eq!(
+        git(&root, &["log", "-1", "--format=%s"]).trim(),
+        "Buy bread"
+    );
+    assert_eq!(window.ui.app().changes.message, "");
+    // The diff of a file that is committed has nothing to show.
+    assert!(window.ui.app().changes.diff.is_none());
+}
+
+#[test]
+fn discarding_asks_first_and_names_the_files() {
+    let (_dir, root) = repository();
+    let mut window = Window::open(&root, None);
+    window.open_file("notes");
+    fs::write(root.join("notes.txt"), "wrong\n").unwrap();
+    fs::write(root.join("src/main.rs"), "wrong\n").unwrap();
+    window.wait_for_changes(&[], &["notes.txt", "src/main.rs"]);
+    window.command("Git: discard all");
+    assert!(window.shows("Discard the changes to 2 files?"));
+    assert!(window.shows("These changes are lost for good: notes.txt, src/main.rs."));
+    window.key(NamedKey::Escape);
+    assert_eq!(
+        fs::read_to_string(root.join("notes.txt")).unwrap(),
+        "wrong\n"
+    );
+
+    window.ctrl_shift("g");
+    window.key(NamedKey::Home);
+    window.key(NamedKey::Delete);
+    assert!(window.shows("Discard the changes to notes.txt?"));
+    // The diff behind the dialog has a button with the same name.
+    window.key(NamedKey::Enter);
+    window.wait_for_changes(&[], &["src/main.rs"]);
+    // The open file follows.
+    window.wait("the old text", |w| {
+        let tab = w.ui.app().tabs[0].document().unwrap();
+        tab.text.lines()[0] == "remember the milk"
+    });
+}
+
+#[test]
+fn the_branch_is_shown_and_switched() {
+    let (_dir, root) = repository();
+    let mut window = Window::open(&root, None);
+    window.wait_for_changes(&[], &[]);
+    assert!(window.shows("main"));
+    assert!(window.ui.click("Branch main. Switch branch"));
+    window.settle();
+    window.write("wor");
+    window.key(NamedKey::Enter);
+    window.wait("the other branch", |w| w.shows("work"));
+    assert_eq!(git(&root, &["branch", "--show-current"]).trim(), "work");
+
+    // Git refuses when that would overwrite changes, and says so.
+    fs::write(root.join("notes.txt"), "other\n").unwrap();
+    git(&root, &["commit", "--quiet", "-am", "other"]);
+    fs::write(root.join("notes.txt"), "mine\n").unwrap();
+    window.wait_for_changes(&[], &["notes.txt"]);
+    window.command("Git: switch branch");
+    window.write("main");
+    window.key(NamedKey::Enter);
+    let notice = window.ui.app().notice.clone().unwrap();
+    assert!(notice.contains("notes.txt"), "{notice}");
+    assert_eq!(
+        fs::read_to_string(root.join("notes.txt")).unwrap(),
+        "mine\n"
+    );
 }
