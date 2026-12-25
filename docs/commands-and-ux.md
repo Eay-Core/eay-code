@@ -21,16 +21,34 @@ Sections 1 to 4 describe the terminal app and headless mode, which work today.
 
 ---
 
-## Planned: desktop window
+## Desktop window
 
-> The window opens but is still empty. See [#4](https://github.com/Eay-Core/eay-code/issues/4).
+| Area | Now | Planned |
+| :--- | :--- | :--- |
+| Left | File tree | Changed files ([#6](https://github.com/Eay-Core/eay-code/issues/6)) |
+| Middle | Tabs that show files | Editing ([#5](https://github.com/Eay-Core/eay-code/issues/5)) and diffs ([#6](https://github.com/Eay-Core/eay-code/issues/6)) |
+| Right | Empty | Claude Code, Codex ([#8](https://github.com/Eay-Core/eay-code/issues/8)) and EAY ([#10](https://github.com/Eay-Core/eay-code/issues/10)) |
+| Bottom | Empty | Terminal ([#7](https://github.com/Eay-Core/eay-code/issues/7)) |
 
-| Area | Content |
+It does not need eay-core. On macOS, use `Cmd` in place of `Ctrl`.
+
+| Shortcut | Action |
 | :--- | :--- |
-| Left | File tree and list of changed files |
-| Middle | Editor tabs and diffs |
-| Right | Agent tabs: Claude Code, Codex, EAY |
-| Bottom | Terminal tabs |
+| `Ctrl+P` | Go to file |
+| `Ctrl+Shift+P` | All commands, including those without a shortcut |
+| `Ctrl+O` / `Ctrl+Shift+O` | Open a folder / a recent folder, in a new window |
+| `Ctrl+N` / `Ctrl+Shift+N` | New file / folder, in the selected folder |
+| `Ctrl+R` | Refresh files |
+| `Ctrl+W` | Close tab |
+| `Ctrl+1` to `Ctrl+9` | Go to that tab |
+| `Ctrl+Shift+E` / `Ctrl+E` | Move the keyboard to the file tree / the open file |
+| `Ctrl+B` / `Ctrl+Shift+B` / `Ctrl+J` | Show or hide files / agents / terminal |
+
+In the file tree, the arrow keys move and open folders, `Enter` opens a file, `F2` renames, and `Delete` moves to the system trash after a question. A right click lists these actions.
+
+- The tree follows changes on disk. Files that git ignores are dimmed, and `Ctrl+P` leaves them out.
+- Files over 2 MB, binary files and files that are not UTF-8 are not shown.
+- Theme, recent folders, and for each folder the window size, panels, tabs and open folders are remembered in `eay-code/desktop.json` in the local data folder (`%LOCALAPPDATA%`, `~/.local/share` or `~/Library/Application Support`).
 
 ---
 
