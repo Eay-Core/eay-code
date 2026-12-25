@@ -4,9 +4,26 @@ Sections 1 to 4 describe the terminal app and headless mode, which work today.
 
 ---
 
+## Starting eay-code
+
+| Command | Opens |
+| :--- | :--- |
+| `eay-code [folder]` | Desktop window |
+| `eay-code --tui [folder]` | Terminal app |
+| `eay-code -p "..." [folder]` | Headless mode |
+| `... \| eay-code` | Headless mode, with the piped text as the prompt |
+
+- Without a folder, the current one is used.
+- A folder given without `-p` or `--tui` opens the window, even when input is piped.
+- Without a display, `eay-code` prints a message that points to `--tui` and exits with code 1.
+- A build without the desktop app (`--no-default-features`) opens the terminal app instead of the window.
+- `--model`, `--resume` and the other chat options have no effect on the desktop window yet.
+
+---
+
 ## Planned: desktop window
 
-> Not built yet. See [#4](https://github.com/Eay-Core/eay-code/issues/4).
+> The window opens but is still empty. See [#4](https://github.com/Eay-Core/eay-code/issues/4).
 
 | Area | Content |
 | :--- | :--- |
@@ -14,12 +31,6 @@ Sections 1 to 4 describe the terminal app and headless mode, which work today.
 | Middle | Editor tabs and diffs |
 | Right | Agent tabs: Claude Code, Codex, EAY |
 | Bottom | Terminal tabs |
-
-| Command | Opens |
-| :--- | :--- |
-| `eay-code [folder]` | Desktop window |
-| `eay-code --tui` | Terminal app |
-| `eay-code -p "..."` | Headless mode, as today |
 
 ---
 
@@ -104,4 +115,4 @@ eay-code -p "Run cargo fmt and fix clippy warnings" --model agent/builder --yes
 Exit codes:
 - `0` — Completed successfully
 - `1` — Gateway unreachable, model error, or tool failure
-- `2` — Invalid CLI flags or configuration
+- `2` — Invalid CLI flags, empty prompt, or a folder that does not exist

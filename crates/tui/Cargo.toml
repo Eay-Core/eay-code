@@ -1,0 +1,23 @@
+[package]
+name = "eay-code-tui"
+description = "Terminal app of eay-code"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+eay-code-core.workspace = true
+anyhow.workspace = true
+crossterm = { version = "0.28", features = ["event-stream"] }
+futures-util.workspace = true
+ratatui = "0.29"
+serde_json.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+clap.workspace = true

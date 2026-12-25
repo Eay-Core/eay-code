@@ -1,2 +1,2 @@
-msrv = "1.80.0"
+msrv = "1.92.0"
 too-many-arguments-threshold = 9

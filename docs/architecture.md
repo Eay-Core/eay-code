@@ -1,12 +1,12 @@
 # Architecture, Stack & Coding Conventions
 
-`eay-code` is a terminal app today and is becoming a desktop IDE. This page starts with the planned structure; sections 1 to 5 describe the code as it is now.
+`eay-code` is a terminal app that is becoming a desktop IDE. This page starts with the planned structure; sections 1 to 5 describe the code as it is now.
 
 ---
 
 ## Planned: desktop IDE
 
-> Not built yet. Tracked in [#2](https://github.com/Eay-Core/eay-code/issues/2).
+> The shared core and an empty desktop window exist. The rest is tracked in [#2](https://github.com/Eay-Core/eay-code/issues/2).
 
 ```text
               ┌──────────────── shared core ────────────────┐
@@ -31,9 +31,10 @@
 
 ---
 
-## 1. Tech Stack (terminal app)
+## 1. Tech Stack
 
-- **Language & Runtime**: Rust (2021 edition, MSRV 1.80+) · `tokio` (async runtime)
+- **Language & Runtime**: Rust (2021 edition, MSRV 1.92+) · `tokio` (async runtime)
+- **Desktop**: `eayui`, pinned to one version in `crates/desktop/Cargo.toml`
 - **TUI & Terminal**: `ratatui` + `crossterm` (alternate screen, mouse scroll, 60fps reactive rendering)
 - **CLI & Config**: `clap` (derive) · `serde` / `serde_json` · `toml` (`~/.config/eay-code/config.toml`)
 - **Networking**: `reqwest` (rustls, streaming SSE) · `eventsource-stream` / custom line SSE parser
@@ -46,34 +47,35 @@
 
 ```text
 eay-code/
-├── Cargo.toml
-├── rustfmt.toml
-├── clippy.toml
-├── src/
-│   ├── main.rs                 CLI entrypoint (clap), config bootstrap, TUI vs headless dispatch
-│   ├── config.rs               Config loader (~/.config/eay-code/config.toml + env overrides)
-│   ├── gateway/                ONLY module allowed to make HTTP/SSE calls
-│   │   ├── mod.rs              GatewayClient (base_url, admin_token, virtual_key, headers)
-│   │   ├── chat.rs             Streaming /v1/chat/completions SSE reader + reasoning/usage parser
-│   │   ├── events.rs           /gateway/events SSE subscriber with exponential-backoff reconnect
-│   │   ├── projects.rs         Auto-resolve or register cwd as a gateway project (`prj_…`)
-│   │   ├── resources.rs        Models, agents, teams, skills, sessions, approvals API calls
-│   │   └── types.rs            Typed Rust structs matching eay-gateway v0.7+ JSON payloads
-│   ├── app/
-│   │   ├── state.rs            Pure AppState (messages, active model/agent/skills, pending approvals, scroll)
-│   │   ├── actions.rs          Action enum (SendPrompt, CancelRun, SwitchModel, AnswerApproval, …)
-│   │   ├── commands.rs         Slash-command parser & autocomplete (/model, /agent, /skill, /diff, …)
-│   │   └── headless.rs         Non-interactive runner (`eay-code -p "..."`) for scripts & CI
-│   ├── ui/
-│   │   ├── mod.rs              Root layout (Header bar, Transcript pane, Activity strip, Composer, Modals)
-│   │   ├── markdown.rs         Terminal markdown renderer (headings, lists, tables, code blocks)
-│   │   ├── tool_card.rs        Live tool execution cards (read_file, edit_file, run_command, delegate)
-│   │   ├── diff_view.rs        Colorized unified diff widget for file edits
-│   │   ├── approval_modal.rs   Interactive [A]pprove / [D]eny overlay with live expires_at countdown
-│   │   └── picker_modal.rs     Fuzzy picker overlay for /model, /agent, /team, /skill, /session
-│   └── tests/                  Integration tests with mock HTTP/SSE gateway server
+├── src/                        The `eay-code` program
+│   ├── main.rs                 Reads the flags and starts one of the modes
+│   ├── launch.rs               Chooses desktop, terminal or headless
+│   └── headless.rs             Non-interactive runner (`eay-code -p "..."`) for scripts & CI
+├── crates/
+│   ├── core/                   Shared by both apps. No `eayui`, `ratatui` or `crossterm`
+│   │   └── src/
+│   │       ├── config.rs       Flags, config file (~/.config/eay-code/config.toml) and env
+│   │       ├── session.rs      Session ids
+│   │       └── gateway/        ONLY module allowed to make HTTP/SSE calls
+│   │           ├── mod.rs      GatewayClient (base_url, admin_token, virtual_key, headers)
+│   │           ├── chat.rs     Streaming /v1/chat/completions SSE reader + usage parser
+│   │           ├── events.rs   /gateway/events SSE subscriber with reconnect
+│   │           ├── projects.rs Matches a folder to a gateway project (`prj_…`), git branch and diff
+│   │           ├── resources.rs Models, agents, teams, skills, sessions, approvals API calls
+│   │           └── types.rs    Typed structs matching the gateway's JSON payloads
+│   ├── tui/                    Terminal app
+│   │   └── src/
+│   │       ├── lib.rs          Terminal setup and event loop
+│   │       ├── events.rs       Results of background work, applied to the state
+│   │       ├── input.rs        Keyboard and mouse
+│   │       ├── actions.rs      Prompts, pickers and slash commands
+│   │       ├── app/            AppState and the slash-command parser
+│   │       └── ui/             Layout, Markdown, tool cards, diff and modals
+│   └── desktop/                Desktop app on `eayui`
 └── docs/
 ```
+
+The `desktop` feature is on by default. `cargo build --no-default-features` leaves out `crates/desktop`, and with it the GPU stack.
 
 ---
 
@@ -112,10 +114,10 @@ eay-code/
 
 ## 5. Strict Coding Conventions
 
-1. **Single Network Boundary**: All `reqwest` HTTP/SSE calls live strictly in `src/gateway/`. UI and state modules never touch HTTP or raw JSON directly.
-2. **Zero Panics in the TUI**: Never call `.unwrap()` or `.expect()` in `src/ui/` or the main event loop. Always restore the terminal (`disable_raw_mode`, `LeaveAlternateScreen`) via a RAII drop guard even on error or panic.
-3. **Pure State Transitions**: Keep `AppState` transitions in `src/app/state.rs` deterministic and unit-testable without spawning a terminal.
-4. **Module Size**: Keep source files focused (< ~400 lines). Split large UI widgets into `src/ui/*`.
+1. **Single Network Boundary**: All `reqwest` HTTP/SSE calls live strictly in `crates/core/src/gateway/`. UI and state modules never touch HTTP or raw JSON directly.
+2. **Zero Panics in the TUI**: Never call `.unwrap()` or `.expect()` in `crates/tui/src/ui/` or the main event loop. Always restore the terminal (`disable_raw_mode`, `LeaveAlternateScreen`) via a RAII drop guard even on error or panic.
+3. **Pure State Transitions**: Keep `AppState` transitions in `crates/tui/src/app/state.rs` deterministic and unit-testable without spawning a terminal.
+4. **Module Size**: Keep source files focused (< ~400 lines). Split large UI widgets into `crates/tui/src/ui/*`.
 5. **Cross-Platform Terminal Safety**: Use `crossterm` exclusively (macOS, Linux, Windows). Never hardcode raw ANSI escape sequences outside `ratatui::style`.
 6. **Zero Warnings Policy**: Every commit must pass:
 
