@@ -39,6 +39,7 @@ jobs:
       - name: Without a display, point to --tui
         if: runner.os == 'Linux'
         run: |
+          cargo build --locked
           code=0
           output=$(env -u DISPLAY -u WAYLAND_DISPLAY -u WAYLAND_SOCKET ./target/debug/eay-code . 2>&1) || code=$?
           echo "$output"
