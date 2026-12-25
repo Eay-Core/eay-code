@@ -9,7 +9,9 @@ use std::time::{Duration, Instant};
 use eayui_core::app::TestHarness;
 use eayui_core::{AccessRole, EayApp, ModifiersState, NamedKey};
 
+use crate::agents::Agent;
 use crate::app::{Content, DesktopApp};
+use crate::commands::Panel;
 use crate::overlay::Overlay;
 use crate::store::{Saved, ThemeChoice};
 
@@ -410,4 +412,84 @@ fn fifty_thousand_files_do_not_freeze_the_window() {
     println!("slowest step on the window thread: {slowest:?}");
     // Generous, because tests run unoptimised and next to each other.
     assert!(slowest < Duration::from_secs(1), "{slowest:?}");
+}
+
+/// What a panel's terminal shows.
+fn terminal_text(window: &Window, panel: Panel) -> String {
+    let session = window.ui.app().group(panel).current();
+    session.map_or_else(String::new, |session| session.text().join("\n"))
+}
+
+#[test]
+fn a_terminal_runs_commands_in_the_folder() {
+    let dir = sample();
+    let mut window = Window::open(&root(&dir), None);
+    window.ctrl_shift("j");
+    window.wait("prompt", |w| {
+        !terminal_text(w, Panel::Terminal).trim().is_empty()
+    });
+    window.write("ls src");
+    window.key(NamedKey::Enter);
+    window.wait("file list", |w| {
+        terminal_text(w, Panel::Terminal).contains("main.rs")
+    });
+    window.wait("drawn text", |w| {
+        w.ui.texts().iter().any(|text| text.contains("ls"))
+    });
+
+    // Ctrl with a letter goes to the program, not to the app.
+    window.ctrl("p");
+    assert!(matches!(window.ui.app().overlay, Overlay::None));
+    // The shell brought back an earlier command. Without a selection, this drops it.
+    window.ctrl("c");
+    window.ctrl_shift("t");
+    assert_eq!(window.ui.app().shells.sessions.len(), 2);
+    window.ctrl_shift("p");
+    assert!(!matches!(window.ui.app().overlay, Overlay::None));
+    window.key(NamedKey::Escape);
+    window.command("Close terminal");
+    assert_eq!(window.ui.app().shells.sessions.len(), 1);
+
+    // A program that ends well takes its tab with it.
+    window.command("Go to terminal");
+    window.write("exit");
+    window.key(NamedKey::Enter);
+    window.wait("closed tab", |w| w.ui.app().shells.sessions.is_empty());
+    assert!(window.ui.click("Open a terminal"));
+    assert_eq!(window.ui.app().shells.sessions.len(), 1);
+}
+
+#[test]
+fn a_smaller_panel_gives_the_program_fewer_columns() {
+    let dir = sample();
+    let mut window = Window::open(&root(&dir), None);
+    window.ctrl_shift("j");
+    let columns = |w: &Window| w.ui.app().shells.current().unwrap().columns();
+    let before = columns(&window);
+    window.command("Show or hide agents");
+    let wide = columns(&window);
+    assert!(wide > before);
+    window.command("Show or hide agents");
+    assert_eq!(columns(&window), before);
+}
+
+#[test]
+fn a_missing_agent_says_how_to_install_it() {
+    let dir = sample();
+    let mut window = Window::open(&root(&dir), None);
+    window.ui.app_mut().found_agents = Some([None, None, None]);
+    window.ui.render();
+    assert!(window.shows("Not installed on this computer."));
+    assert!(window.shows("How to install"));
+}
+
+#[test]
+fn the_default_agent_is_remembered() {
+    let dir = sample();
+    let store = dir.path().join("store.json");
+    let mut window = Window::open(&root(&dir), Some(store.clone()));
+    window.command("Default agent: Codex");
+    drop(window);
+    let window = Window::open(&root(&dir), Some(store));
+    assert_eq!(window.ui.app().default_agent, Agent::Codex);
 }

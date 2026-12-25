@@ -6,18 +6,22 @@ use std::path::{Path, PathBuf};
 use eayui_components::virtual_reveal;
 use eayui_core::app::{AppHandle, FileDialogRequest, FileDialogResult};
 use eayui_core::{
-    EayApp, EayTheme, Message, ModifiersState, NamedKey, NodeId, ScrollId, UiArena, WindowConfig,
+    Action, EayApp, EayTheme, Message, ModifiersState, NamedKey, NodeId, ScrollId, UiArena,
+    WindowConfig,
 };
 
+use crate::agents::{self, Agent, Found};
 use crate::commands::{self, Command, Panel};
 use crate::files::{self, IndexedFile};
 use crate::jobs::{Done, Job, Jobs};
 use crate::overlay::{Dialog, Overlay, Palette, PaletteKind, Pick};
 use crate::store::{Change, FolderState, PanelState, Saved, Saver, ThemeChoice};
+use crate::terminal::{self, Launch, Life, Session};
 use crate::theme;
 use crate::tree::{FileTree, Outcome};
 use crate::view;
 use crate::watch::Watch;
+use eayui_core::app::ClipboardData;
 
 const MIN_WINDOW: (f32, f32) = (640.0, 400.0);
 const RESIZE_STEP: f32 = 40.0;
@@ -43,6 +47,19 @@ pub enum Msg {
     Confirm,
     FolderPicked(PathBuf),
     Failed(String),
+    /// A terminal has new output or ended.
+    Terminals,
+    FocusTerminal(Panel),
+    /// The pointer is held down on a terminal.
+    Pointer(Panel),
+    TabKey(Panel),
+    BackTabKey(Panel),
+    /// Click on a tab of a terminal or agent.
+    PanelTab(Panel, usize),
+    ClosePanelTab(Panel, usize),
+    /// Shows the list of agents to start.
+    ChooseAgent,
+    InstallAgent(Agent),
     Ignore,
 }
 
@@ -52,6 +69,8 @@ impl Message for Msg {}
 pub enum Focus {
     Files,
     Editor,
+    /// The terminal or the agent.
+    Terminal(Panel),
 }
 
 #[derive(Debug)]
@@ -74,6 +93,32 @@ impl Tab {
     }
 }
 
+/// The terminals or agents of one panel.
+#[derive(Default)]
+pub struct Group {
+    pub sessions: Vec<Session>,
+    pub active: usize,
+}
+
+impl Group {
+    pub fn current(&self) -> Option<&Session> {
+        self.sessions.get(self.active)
+    }
+
+    fn current_mut(&mut self) -> Option<&mut Session> {
+        self.sessions.get_mut(self.active)
+    }
+
+    fn close(&mut self, index: usize) {
+        if index < self.sessions.len() {
+            self.sessions.remove(index);
+            if index < self.active || self.active >= self.sessions.len() {
+                self.active = self.active.saturating_sub(1);
+            }
+        }
+    }
+}
+
 type OpenWindow = Box<dyn Fn(&Path) -> std::io::Result<()>>;
 
 pub struct DesktopApp {
@@ -89,6 +134,14 @@ pub struct DesktopApp {
     files: PanelState,
     agents: PanelState,
     terminal: PanelState,
+    pub(crate) shells: Group,
+    pub(crate) agent_runs: Group,
+    last_session: u64,
+    pub(crate) found_agents: Option<Found>,
+    pub(crate) default_agent: Agent,
+    agent_picked: bool,
+    /// The agents panel lists the agents although some are running.
+    pub(crate) choosing_agent: bool,
     /// Size of the dragged panel when the drag started.
     drag_from: Option<f32>,
     window: (f32, f32),
@@ -107,6 +160,7 @@ pub struct DesktopApp {
     reveal_row: bool,
     reveal_pick: bool,
     scroll_lines: f32,
+    terminal_had_keys: bool,
     /// Where the open file was scrolled to in the last frame.
     editor_offset: (ScrollId, f32),
     /// A new file that is selected once its folder is listed again.
@@ -144,6 +198,13 @@ impl DesktopApp {
             files: state.files,
             agents: state.agents,
             terminal: state.terminal,
+            shells: Group::default(),
+            agent_runs: Group::default(),
+            last_session: 0,
+            found_agents: None,
+            default_agent: saved.agent,
+            agent_picked: false,
+            choosing_agent: false,
             drag_from: None,
             window: (
                 side(state.window.0).clamp(MIN_WINDOW.0, 8000.0),
@@ -163,6 +224,7 @@ impl DesktopApp {
             reveal_row: false,
             reveal_pick: false,
             scroll_lines: 0.0,
+            terminal_had_keys: false,
             editor_offset: (0, 0.0),
             show_when_listed: None,
         };
@@ -195,11 +257,7 @@ impl DesktopApp {
     }
 
     fn apply_theme(&mut self) {
-        self.theme = theme::brand(match self.theme_choice {
-            ThemeChoice::System => self.system_dark,
-            ThemeChoice::Dark => true,
-            ThemeChoice::Light => false,
-        });
+        self.theme = theme::brand(self.is_dark());
     }
 
     fn list(&mut self, folder: PathBuf) {
@@ -296,6 +354,7 @@ impl DesktopApp {
                     self.list_around(&path);
                 }
                 Done::Changed(paths) => self.files_changed(&paths),
+                Done::FoundAgents(found) => self.found_agents = Some(found),
             }
         }
     }
@@ -363,6 +422,7 @@ impl DesktopApp {
             }
             Command::Refresh => {
                 self.list_all();
+                self.jobs.run(Job::FindAgents);
                 for tab in &self.tabs {
                     self.jobs.run(Job::Read(tab.path.clone()));
                 }
@@ -387,6 +447,12 @@ impl DesktopApp {
             Command::Toggle(panel) => {
                 let state = self.panel_mut(panel);
                 state.open = !state.open;
+                let open = state.open;
+                if panel == Panel::Terminal && open {
+                    self.focus_panel(panel);
+                } else if !open && self.focus == Focus::Terminal(panel) {
+                    self.focus = Focus::Editor;
+                }
             }
             Command::Grow(panel) => self.resize(panel, self.shown_size(panel) + RESIZE_STEP),
             Command::Shrink(panel) => self.resize(panel, self.shown_size(panel) - RESIZE_STEP),
@@ -401,6 +467,155 @@ impl DesktopApp {
                 self.theme_picked = true;
                 self.apply_theme();
             }
+            Command::FocusPanel(panel) => self.focus_panel(panel),
+            Command::NewTerminal => {
+                let launch = Launch::shell(self.root());
+                self.start(Panel::Terminal, launch);
+            }
+            Command::NextIn(panel) => {
+                let group = self.group_mut(panel);
+                if !group.sessions.is_empty() {
+                    group.active = (group.active + 1) % group.sessions.len();
+                    self.focus_panel(panel);
+                }
+            }
+            Command::CloseIn(panel) => self.close_session(panel, self.group(panel).active),
+            Command::StartAgent(agent) => self.start_agent(agent, false),
+            Command::ResumeAgent(agent) => self.start_agent(agent, true),
+            Command::DefaultAgent(agent) => {
+                self.default_agent = agent;
+                self.agent_picked = true;
+            }
+            Command::SendFile => self.send_file(),
+        }
+    }
+
+    pub(crate) fn group(&self, panel: Panel) -> &Group {
+        match panel {
+            Panel::Agents => &self.agent_runs,
+            _ => &self.shells,
+        }
+    }
+
+    fn group_mut(&mut self, panel: Panel) -> &mut Group {
+        match panel {
+            Panel::Agents => &mut self.agent_runs,
+            _ => &mut self.shells,
+        }
+    }
+
+    /// The terminal that gets the keyboard, if one does.
+    fn typed_in(&mut self) -> Option<&mut Session> {
+        match (self.focus, &self.overlay) {
+            (Focus::Terminal(panel), Overlay::None) => self.group_mut(panel).current_mut(),
+            _ => None,
+        }
+    }
+
+    fn focus_panel(&mut self, panel: Panel) {
+        self.panel_mut(panel).open = true;
+        self.choosing_agent = false;
+        if self.group(panel).sessions.is_empty() {
+            if panel == Panel::Agents {
+                self.start_agent(self.default_agent, false);
+            } else {
+                let launch = Launch::shell(self.root());
+                self.start(panel, launch);
+            }
+        } else {
+            self.focus = Focus::Terminal(panel);
+        }
+    }
+
+    fn start(&mut self, panel: Panel, launch: Launch) {
+        self.panel_mut(panel).open = true;
+        self.choosing_agent = false;
+        self.last_session += 1;
+        let name = launch.name.clone();
+        let started = Session::start(
+            self.last_session,
+            launch,
+            view::Sizes::of(self, self.window).terminal_room(panel),
+            self.palette(),
+            self.handle.clone(),
+        );
+        match started {
+            Ok(session) => {
+                let group = self.group_mut(panel);
+                group.sessions.push(session);
+                group.active = group.sessions.len() - 1;
+                self.focus = Focus::Terminal(panel);
+            }
+            Err(error) => self.notice = Some(format!("Could not start {name}: {error}")),
+        }
+    }
+
+    fn start_agent(&mut self, agent: Agent, resume: bool) {
+        // Looked up again, because it may have been installed a moment ago.
+        match agent.find() {
+            Some(program) => {
+                let launch = agent.launch(&program, self.root(), resume);
+                self.start(Panel::Agents, launch);
+            }
+            None => {
+                self.agents.open = true;
+                self.choosing_agent = true;
+                self.jobs.run(Job::FindAgents);
+            }
+        }
+    }
+
+    fn close_session(&mut self, panel: Panel, index: usize) {
+        self.group_mut(panel).close(index);
+        if self.group(panel).sessions.is_empty() && self.focus == Focus::Terminal(panel) {
+            self.focus = Focus::Editor;
+        }
+    }
+
+    /// Types the path of the open file into the agent, without sending it.
+    fn send_file(&mut self) {
+        let path = match self.focus {
+            Focus::Files => self.tree.selected(),
+            _ => self.active_tab().map(|tab| tab.path.as_path()),
+        };
+        let Some(text) = path.map(|path| agents::mention(self.root(), path)) else {
+            return;
+        };
+        if let Some(session) = self.agent_runs.current_mut() {
+            session.paste(&text);
+            self.focus_panel(Panel::Agents);
+        } else {
+            self.notice = Some("Start an agent first.".into());
+        }
+    }
+
+    fn look_at_terminals(&mut self) {
+        for panel in [Panel::Terminal, Panel::Agents] {
+            let group = self.group_mut(panel);
+            let mut copied = None;
+            for session in &mut group.sessions {
+                session.take_events();
+                copied = session.copied.take().or(copied);
+            }
+            let ended = |s: &Session| s.life == Life::Done;
+            while let Some(index) = self.group(panel).sessions.iter().position(ended) {
+                self.close_session(panel, index);
+            }
+            if let (Some(text), Some(handle)) = (copied, &self.handle) {
+                handle.write_clipboard(ClipboardData::Text(text), |_| Msg::Ignore);
+            }
+        }
+    }
+
+    fn palette(&self) -> terminal::Palette {
+        terminal::Palette::new(&self.theme, self.is_dark())
+    }
+
+    fn is_dark(&self) -> bool {
+        match self.theme_choice {
+            ThemeChoice::System => self.system_dark,
+            ThemeChoice::Dark => true,
+            ThemeChoice::Light => false,
         }
     }
 
@@ -579,6 +794,49 @@ impl DesktopApp {
         self.reveal_row = true;
     }
 
+    fn terminal_key(&mut self, key: NamedKey, modifiers: ModifiersState) {
+        if let Some(session) = self.typed_in() {
+            session.key(key, modifiers);
+        }
+    }
+
+    /// eayui handles these letters itself when they come with Ctrl. On macOS they come with
+    /// Cmd, which programs in a terminal do not get.
+    fn terminal_control(&mut self, letter: &str) {
+        if let Some(session) = self.typed_in().filter(|_| !cfg!(target_os = "macos")) {
+            session.control(letter);
+        }
+    }
+
+    fn open_link(&mut self, url: &str) {
+        if let Err(error) = open::that_detached(url) {
+            self.notice = Some(format!("Could not open {url}: {error}"));
+        }
+    }
+
+    fn prepare_terminals(&mut self, arena: &mut UiArena) {
+        let palette = self.palette();
+        let sizes = view::Sizes::of(self, self.window);
+        let mut keys = None;
+        for panel in [Panel::Terminal, Panel::Agents] {
+            let focused =
+                self.focus == Focus::Terminal(panel) && matches!(self.overlay, Overlay::None);
+            let shown = self.panel(panel).open && !(panel == Panel::Agents && self.choosing_agent);
+            if let (true, Some(session)) = (shown, self.group_mut(panel).current_mut()) {
+                session.prepare(arena, sizes.terminal_room(panel), &palette, focused);
+                if focused {
+                    keys = Some(Action::from(Msg::FocusTerminal(panel)).id());
+                }
+            }
+        }
+        // Lets the terminal have the Tab key, see `terminal::view`.
+        if keys.is_some() || self.terminal_had_keys {
+            arena.set_keyboard_focus_action(keys);
+            arena.set_keyboard_focus_visible(false);
+        }
+        self.terminal_had_keys = keys.is_some();
+    }
+
     fn editor_key(&mut self, key: NamedKey) {
         let page = (self.window.1 / view::LINE / 2.0).floor();
         self.scroll_lines += match key {
@@ -606,6 +864,7 @@ impl DesktopApp {
                 open_folders: self.tree.open_folders().cloned().collect(),
             },
             theme: self.theme_picked.then_some(self.theme_choice),
+            agent: self.agent_picked.then_some(self.default_agent),
         };
         if self.last_change.as_ref() != Some(&change) {
             if let Some(saver) = &self.saver {
@@ -629,6 +888,10 @@ impl DesktopApp {
     pub fn is_idle(&self) -> bool {
         self.jobs.is_idle()
     }
+}
+
+fn is_digit(key: &str) -> bool {
+    key.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 impl EayApp for DesktopApp {
@@ -668,6 +931,8 @@ impl EayApp for DesktopApp {
 
     fn update(&mut self, msg: Msg) {
         match msg {
+            // Comes often, and nothing that is saved depends on it.
+            Msg::Terminals => return self.look_at_terminals(),
             Msg::Wake => self.take_results(),
             Msg::Run(command) => self.run(command),
             Msg::Row(path) => {
@@ -691,12 +956,41 @@ impl EayApp for DesktopApp {
             Msg::Confirm => self.confirm(),
             Msg::FolderPicked(path) => self.open_folder(&path),
             Msg::Failed(error) => self.notice = Some(error),
-            Msg::Resize(_) | Msg::Ignore => {}
+            Msg::FocusTerminal(panel) => self.focus = Focus::Terminal(panel),
+            Msg::TabKey(_) => self.terminal_key(NamedKey::Tab, ModifiersState::empty()),
+            Msg::BackTabKey(_) => self.terminal_key(NamedKey::Tab, ModifiersState::SHIFT),
+            Msg::PanelTab(panel, index) => {
+                self.group_mut(panel).active = index;
+                self.focus_panel(panel);
+            }
+            Msg::ClosePanelTab(panel, index) => self.close_session(panel, index),
+            Msg::ChooseAgent => {
+                self.choosing_agent = true;
+                self.jobs.run(Job::FindAgents);
+            }
+            Msg::InstallAgent(agent) => self.open_link(agent.install_page()),
+            Msg::Resize(_) | Msg::Pointer(_) | Msg::Ignore => {}
         }
         self.settle();
     }
 
-    fn on_drag_end(&mut self, _msg: Msg) {
+    /// `x` and `y` go from 0 to 1 across the terminal's text.
+    fn on_drag(&mut self, msg: Msg, x: f32, y: f32) {
+        if let Msg::Pointer(panel) = msg {
+            self.focus = Focus::Terminal(panel);
+            if let Some(session) = self.group_mut(panel).current_mut() {
+                session.pointer(x, y);
+            }
+        }
+    }
+
+    fn on_drag_end(&mut self, msg: Msg) {
+        if let Msg::Pointer(panel) = msg {
+            let session = self.group_mut(panel).current_mut();
+            if let Some(link) = session.and_then(Session::pointer_up) {
+                self.open_link(&link);
+            }
+        }
         self.drag_from = None;
         self.settle();
     }
@@ -721,7 +1015,41 @@ impl EayApp for DesktopApp {
         self.settle();
     }
 
-    fn on_key_named(&mut self, key: NamedKey, _modifiers: ModifiersState) {
+    fn on_text_input(&mut self, text: &str) {
+        if let Some(session) = self.typed_in() {
+            session.type_text(text);
+        }
+    }
+
+    fn on_paste(&mut self, text: &str) {
+        if let Some(session) = self.typed_in() {
+            session.paste(text);
+        }
+    }
+
+    fn on_copy(&mut self) -> Option<String> {
+        let session = self.typed_in()?;
+        let text = session.take_selection();
+        if text.is_none() {
+            self.terminal_control("c");
+        }
+        text
+    }
+
+    fn on_cut(&mut self) -> Option<String> {
+        self.terminal_control("x");
+        None
+    }
+
+    fn on_select_all(&mut self) {
+        self.terminal_control("a");
+    }
+
+    fn on_undo(&mut self, redo: bool) {
+        self.terminal_control(if redo { "y" } else { "z" });
+    }
+
+    fn on_key_named(&mut self, key: NamedKey, modifiers: ModifiersState) {
         match &mut self.overlay {
             Overlay::Palette(palette) => match key {
                 NamedKey::Escape => self.overlay = Overlay::None,
@@ -745,9 +1073,12 @@ impl EayApp for DesktopApp {
                 _ => {}
             },
             Overlay::None => match (key, self.focus) {
+                (_, Focus::Terminal(_)) if self.typed_in().is_some() => {
+                    return self.terminal_key(key, modifiers);
+                }
                 (NamedKey::Escape, _) => self.notice = None,
                 (_, Focus::Files) => self.tree_key(key),
-                (_, Focus::Editor) => self.editor_key(key),
+                (_, Focus::Editor | Focus::Terminal(_)) => self.editor_key(key),
             },
         }
         self.settle();
@@ -757,6 +1088,12 @@ impl EayApp for DesktopApp {
         // An open dialog has to be answered first. The palette may be swapped for another.
         if matches!(self.overlay, Overlay::Dialog(_)) {
             return;
+        }
+        // Programs in a terminal need Ctrl with a letter. eay-code keeps Ctrl+Shift there.
+        if self.typed_in().is_some() && modifiers == ModifiersState::CONTROL {
+            if let Some(session) = self.typed_in().filter(|_| !is_digit(key)) {
+                return session.control(key);
+            }
         }
         if let Some(command) = commands::for_key(key, modifiers) {
             self.run(command);
@@ -793,6 +1130,7 @@ impl EayApp for DesktopApp {
                 );
             }
         }
+        self.prepare_terminals(arena);
         if std::mem::take(&mut self.focus_field) {
             arena.focus_auto_field(view::FIELD);
         } else if matches!(self.overlay, Overlay::None) {

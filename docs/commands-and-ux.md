@@ -27,8 +27,8 @@ Sections 1 to 4 describe the terminal app and headless mode, which work today.
 | :--- | :--- | :--- |
 | Left | File tree | Changed files ([#6](https://github.com/Eay-Core/eay-code/issues/6)) |
 | Middle | Tabs that show files | Editing ([#5](https://github.com/Eay-Core/eay-code/issues/5)) and diffs ([#6](https://github.com/Eay-Core/eay-code/issues/6)) |
-| Right | Empty | Claude Code, Codex ([#8](https://github.com/Eay-Core/eay-code/issues/8)) and EAY ([#10](https://github.com/Eay-Core/eay-code/issues/10)) |
-| Bottom | Empty | Terminal ([#7](https://github.com/Eay-Core/eay-code/issues/7)) |
+| Right | Claude Code, Codex and EAY in tabs | EAY in the window itself ([#10](https://github.com/Eay-Core/eay-code/issues/10)) |
+| Bottom | Terminals in tabs | |
 
 It does not need eay-core. On macOS, use `Cmd` in place of `Ctrl`.
 
@@ -42,9 +42,33 @@ It does not need eay-core. On macOS, use `Cmd` in place of `Ctrl`.
 | `Ctrl+W` | Close tab |
 | `Ctrl+1` to `Ctrl+9` | Go to that tab |
 | `Ctrl+Shift+E` / `Ctrl+E` | Move the keyboard to the file tree / the open file |
+| `Ctrl+Shift+J` / `Ctrl+Shift+A` | Move the keyboard to the terminal / the agent, and start one if there is none |
+| `Ctrl+Shift+T` | New terminal |
+| `Ctrl+Shift+L` | Type the path of the open or selected file into the agent |
 | `Ctrl+B` / `Ctrl+Shift+B` / `Ctrl+J` | Show or hide files / agents / terminal |
 
 In the file tree, the arrow keys move and open folders, `Enter` opens a file, `F2` renames, and `Delete` moves to the system trash after a question. A right click lists these actions.
+
+### Terminals
+
+A terminal starts PowerShell on Windows and your own shell elsewhere, in the open folder.
+
+- While a terminal or agent has the keyboard, `Ctrl` with a letter goes to the program. Shortcuts with `Ctrl+Shift`, and `Ctrl+1` to `Ctrl+9`, still work. On macOS, `Cmd` is for eay-code and `Ctrl` for the program.
+- Drag to select, double-click for a word, three clicks for a line. `Ctrl+C` copies the selection, or stops the program when nothing is selected. `Ctrl+V` pastes.
+- `Shift+PageUp`, `Shift+PageDown` and the wheel scroll back. A click opens a link.
+- The tab closes when its program ends well. After an error it stays, so you can read the message. Closing a tab or the app ends everything that runs in it.
+- Input methods (IME), for example for Japanese, do not work in terminals yet: eayui offers them to its own text fields only.
+
+### Agents
+
+eay-code starts the Claude Code or Codex that is installed on your computer, unchanged, in a terminal. You sign in there, and it uses your own settings, skills and MCP servers. eay-code does not read or change any of them. EAY starts the terminal app of eay-code, which needs a running eay-core.
+
+- **Resume** uses the agent's own list of earlier sessions.
+- `Ctrl+Shift+A` starts the default agent. Choose it with the `Default agent` commands in `Ctrl+Shift+P`.
+- `Shift+Enter` starts a new line in the prompt.
+- Files that an agent changes are reloaded in the tree and in open tabs.
+
+### Files
 
 - The tree follows changes on disk. Files that git ignores are dimmed, and `Ctrl+P` leaves them out.
 - Files over 2 MB, binary files and files that are not UTF-8 are not shown.

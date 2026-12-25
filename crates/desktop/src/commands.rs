@@ -3,6 +3,7 @@
 
 use eayui_core::{is_primary_modifier, ModifiersState};
 
+use crate::agents::Agent;
 use crate::store::ThemeChoice;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -37,6 +38,16 @@ pub enum Command {
     Shrink(Panel),
     ResetPanels,
     Theme(ThemeChoice),
+    /// Moves the keyboard to the terminal or agent. Starts one if there is none.
+    FocusPanel(Panel),
+    NewTerminal,
+    /// The next terminal or agent in its panel.
+    NextIn(Panel),
+    CloseIn(Panel),
+    StartAgent(Agent),
+    ResumeAgent(Agent),
+    DefaultAgent(Agent),
+    SendFile,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,6 +78,54 @@ pub const ALL: &[(Command, &str, Keys)] = &[
     (C::PreviousTab, "Previous tab", Keys::None),
     (C::FocusFiles, "Go to file tree", Keys::CtrlShift("e")),
     (C::FocusEditor, "Go to open file", Keys::Ctrl("e")),
+    (
+        C::FocusPanel(P::Terminal),
+        "Go to terminal",
+        Keys::CtrlShift("j"),
+    ),
+    (C::NewTerminal, "New terminal", Keys::CtrlShift("t")),
+    (C::NextIn(P::Terminal), "Next terminal", Keys::None),
+    (C::CloseIn(P::Terminal), "Close terminal", Keys::None),
+    (
+        C::FocusPanel(P::Agents),
+        "Go to agent",
+        Keys::CtrlShift("a"),
+    ),
+    (C::SendFile, "Send file path to agent", Keys::CtrlShift("l")),
+    (
+        C::StartAgent(Agent::Claude),
+        "Start Claude Code",
+        Keys::None,
+    ),
+    (
+        C::ResumeAgent(Agent::Claude),
+        "Resume a Claude Code session",
+        Keys::None,
+    ),
+    (C::StartAgent(Agent::Codex), "Start Codex", Keys::None),
+    (
+        C::ResumeAgent(Agent::Codex),
+        "Resume a Codex session",
+        Keys::None,
+    ),
+    (C::StartAgent(Agent::Eay), "Start EAY", Keys::None),
+    (C::NextIn(P::Agents), "Next agent", Keys::None),
+    (C::CloseIn(P::Agents), "Close agent", Keys::None),
+    (
+        C::DefaultAgent(Agent::Claude),
+        "Default agent: Claude Code",
+        Keys::None,
+    ),
+    (
+        C::DefaultAgent(Agent::Codex),
+        "Default agent: Codex",
+        Keys::None,
+    ),
+    (
+        C::DefaultAgent(Agent::Eay),
+        "Default agent: EAY",
+        Keys::None,
+    ),
     (C::Toggle(P::Files), "Show or hide files", Keys::Ctrl("b")),
     (
         C::Toggle(P::Agents),

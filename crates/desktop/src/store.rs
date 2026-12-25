@@ -9,6 +9,8 @@ use std::{fs, io};
 
 use serde::{Deserialize, Serialize};
 
+use crate::agents::Agent;
+
 const MAX_FOLDERS: usize = 30;
 /// Changes that follow each other within this time are written once.
 const QUIET: Duration = Duration::from_millis(400);
@@ -71,6 +73,8 @@ impl Default for FolderState {
 #[serde(default)]
 pub struct Saved {
     pub theme: ThemeChoice,
+    /// The agent that starts first.
+    pub agent: Agent,
     /// The last used folder comes first.
     pub folders: Vec<FolderState>,
 }
@@ -116,6 +120,8 @@ pub struct Change {
     /// Set once the user picks a theme in this window, so that an older window does not undo
     /// the choice of a newer one.
     pub theme: Option<ThemeChoice>,
+    /// The same for the default agent.
+    pub agent: Option<Agent>,
 }
 
 /// Writes changes in the background. Dropping it writes what is left.
@@ -173,6 +179,9 @@ fn apply(file: &Path, change: Change) {
     if let Some(theme) = change.theme {
         saved.theme = theme;
     }
+    if let Some(agent) = change.agent {
+        saved.agent = agent;
+    }
     if let Err(err) = saved.write(file) {
         eprintln!("eay-code: cannot save {}: {err}", file.display());
     }
@@ -189,6 +198,7 @@ mod tests {
                 ..FolderState::default()
             },
             theme,
+            agent: None,
         }
     }
 

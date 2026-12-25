@@ -7,6 +7,7 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 
 use eayui_core::app::AppHandle;
 
+use crate::agents::{Agent, Found};
 use crate::app::Msg;
 use crate::files::{self, Entry, IndexedFile};
 
@@ -16,6 +17,7 @@ pub enum Job {
     Read(PathBuf),
     Index(PathBuf),
     Trash(PathBuf),
+    FindAgents,
 }
 
 #[derive(Debug)]
@@ -25,6 +27,7 @@ pub enum Done {
     Indexed(Vec<IndexedFile>),
     Trashed(PathBuf, Result<(), String>),
     Changed(HashSet<PathBuf>),
+    FoundAgents(Found),
 }
 
 pub struct Jobs {
@@ -67,6 +70,7 @@ impl Jobs {
                 Job::Read(path) => Done::Read(path.clone(), files::read_lines(path)),
                 Job::Index(root) => Done::Indexed(files::index(root)),
                 Job::Trash(path) => Done::Trashed(path.clone(), files::move_to_trash(path)),
+                Job::FindAgents => Done::FoundAgents(Agent::find_all()),
             };
             report(Some(job), done);
         });

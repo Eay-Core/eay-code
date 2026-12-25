@@ -2,7 +2,7 @@
 
 **A native coding IDE with the original Claude Code and Codex built in**, made in Rust with [eayui](https://github.com/Eay-Core/eayui). Other models are available through [eay-core](https://github.com/Eay-Core/eay-core).
 
-> **Status:** the desktop app has a file tree and shows files, but cannot edit them yet, and has no terminal or agents yet. The terminal app (`--tui`) and the headless mode work today and need a running eay-core. See the [roadmap](docs/roadmap.md).
+> **Status:** the desktop app has a file tree, terminals, and Claude Code and Codex side by side. It shows files but cannot edit them yet. The terminal app (`--tui`) and the headless mode work today and need a running eay-core. See the [roadmap](docs/roadmap.md).
 
 ## Where it is going
 
@@ -55,6 +55,14 @@ For servers and CI, leave out the desktop app. This build needs no GPU libraries
 
 ```sh
 cargo install --path . --no-default-features
+```
+
+### Work on the desktop app
+
+`cargo dev` opens the app, and rebuilds and reopens it each time the code changes. Tabs, panels and theme come back as they were. A build that fails leaves the open app alone.
+
+```sh
+cargo dev path/to/folder
 ```
 
 ## Documentation

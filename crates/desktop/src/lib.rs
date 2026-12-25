@@ -1,11 +1,13 @@
 //! The desktop app of eay-code.
 
+mod agents;
 mod app;
 mod commands;
 mod files;
 mod jobs;
 mod overlay;
 mod store;
+mod terminal;
 mod theme;
 mod tree;
 mod view;
