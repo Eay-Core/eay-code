@@ -2,12 +2,13 @@ use std::time::Instant;
 
 use uuid::Uuid;
 
-use crate::config::RuntimeConfig;
-use crate::gateway::chat::StreamChunk;
-use crate::gateway::types::{
+use eay_code_core::config::RuntimeConfig;
+use eay_code_core::gateway::chat::StreamChunk;
+use eay_code_core::gateway::types::{
     AgentItem, ApprovalItem, GatewayEvent, HealthResponse, ModelItem, ProjectItem, SessionSummary,
     SkillItem, TeamItem, Usage, WireMessage,
 };
+use eay_code_core::session::new_session_id;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MessageRole {
@@ -565,15 +566,11 @@ impl AppState {
     }
 }
 
-pub fn new_session_id() -> String {
-    format!("code_{}", &Uuid::new_v4().simple().to_string()[..10])
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{CliArgs, FileConfig};
     use clap::Parser;
+    use eay_code_core::config::{CliArgs, FileConfig};
 
     fn test_state() -> AppState {
         let cli = CliArgs::parse_from(["eay-code"]);

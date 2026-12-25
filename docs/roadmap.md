@@ -14,7 +14,7 @@
 
 ## Stage 1: usable IDE
 
-- [ ] Shared core with separate desktop and terminal apps ([#3](https://github.com/Eay-Core/eay-code/issues/3))
+- [x] Shared core with separate desktop and terminal apps ([#3](https://github.com/Eay-Core/eay-code/issues/3))
 - [ ] Main window with file tree, tabs and panels ([#4](https://github.com/Eay-Core/eay-code/issues/4))
 - [ ] Built-in terminal that runs a real shell ([#7](https://github.com/Eay-Core/eay-code/issues/7))
 - [ ] The original Claude Code and Codex as default agents ([#8](https://github.com/Eay-Core/eay-code/issues/8))

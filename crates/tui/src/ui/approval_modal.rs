@@ -6,8 +6,8 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
 use ratatui::Frame;
 
-use crate::gateway::types::ApprovalItem;
 use crate::ui::picker_modal::centered_rect;
+use eay_code_core::gateway::types::ApprovalItem;
 
 pub fn draw_approval_modal(frame: &mut Frame, area: Rect, approval: &ApprovalItem) {
     let modal = centered_rect(68, 42, area);

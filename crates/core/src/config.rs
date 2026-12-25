@@ -6,14 +6,22 @@ use serde::{Deserialize, Serialize};
 pub const DEFAULT_GATEWAY_URL: &str = "http://127.0.0.1:20130";
 pub const DEFAULT_MODEL: &str = "auto";
 
-/// Multi-provider terminal coding agent powered by eay-gateway.
+/// Coding app with a desktop window, a terminal app and a headless mode.
 #[derive(Debug, Parser, Clone)]
 #[command(
     name = "eay-code",
     version,
-    about = "Multi-provider terminal coding agent (CLI & TUI) powered by eay-gateway"
+    about = "Coding app with a desktop window, a terminal app and a headless mode"
 )]
 pub struct CliArgs {
+    /// Folder to work in (default: the current folder)
+    #[arg(value_name = "FOLDER")]
+    pub folder: Option<PathBuf>,
+
+    /// Open the terminal app instead of the desktop app
+    #[arg(long = "tui")]
+    pub tui: bool,
+
     /// Prompt for non-interactive headless one-shot mode (reads stdin if piped)
     #[arg(short = 'p', long = "prompt")]
     pub prompt: Option<String>,
@@ -144,6 +152,11 @@ impl RuntimeConfig {
         };
 
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let cwd = match &cli.folder {
+            // Without the `\\?\` prefix that Windows adds, which git and eay-core do not expect.
+            Some(folder) => dunce::canonicalize(folder).unwrap_or_else(|_| cwd.join(folder)),
+            None => cwd,
+        };
 
         Self {
             gateway_url,
@@ -221,5 +234,16 @@ mod tests {
         assert_eq!(cfg.skills, vec!["concise", "rust"]);
         assert_eq!(cfg.prompt.as_deref(), Some("hello"));
         assert!(cfg.auto_approve);
+    }
+
+    #[test]
+    fn folder_argument_replaces_the_current_folder() {
+        let load = |args: &[&str]| {
+            RuntimeConfig::from_parts(&CliArgs::parse_from(args), &FileConfig::default()).cwd
+        };
+        let here = std::env::current_dir().unwrap();
+        assert_eq!(load(&["eay-code"]), here);
+        assert_eq!(load(&["eay-code", "src"]).file_name().unwrap(), "src");
+        assert_eq!(load(&["eay-code", "src/.."]).file_name(), here.file_name());
     }
 }

@@ -6,12 +6,12 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use crate::app::state::new_session_id;
-use crate::config::RuntimeConfig;
-use crate::gateway::chat::StreamChunk;
-use crate::gateway::projects::match_project_for_cwd;
-use crate::gateway::types::{ChatRequestHeaders, Usage, WireMessage};
-use crate::gateway::GatewayClient;
+use eay_code_core::config::RuntimeConfig;
+use eay_code_core::gateway::chat::StreamChunk;
+use eay_code_core::gateway::projects::match_project_for_cwd;
+use eay_code_core::gateway::types::{ChatRequestHeaders, Usage, WireMessage};
+use eay_code_core::gateway::GatewayClient;
+use eay_code_core::session::new_session_id;
 
 /// Execute non-interactive headless mode (`eay-code -p "..."`).
 /// Returns process exit code: 0 (ok), 1 (gateway/model error), 2 (invalid input).

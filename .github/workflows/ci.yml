@@ -1,0 +1,70 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: Check (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Format
+        if: runner.os == 'Linux'
+        run: cargo fmt --all --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Test
+        run: cargo test --workspace --locked --no-fail-fast
+
+      - name: Without a display, point to --tui
+        if: runner.os == 'Linux'
+        run: |
+          code=0
+          output=$(env -u DISPLAY -u WAYLAND_DISPLAY -u WAYLAND_SOCKET ./target/debug/eay-code . 2>&1) || code=$?
+          echo "$output"
+          test "$code" -eq 1
+          grep -q -- '--tui' <<< "$output"
+
+  terminal-only:
+    name: Build without the desktop app
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Clippy
+        run: cargo clippy --no-default-features --all-targets --locked -- -D warnings
+
+      - name: Test
+        run: cargo test --no-default-features --locked
+
+      - name: No window or GPU crates
+        run: |
+          if cargo tree --no-default-features --locked --prefix none | grep -E '^(eayui|wgpu|winit)'; then exit 1; fi
+
+      - name: The shared core has no interface crates
+        run: |
+          if cargo tree -p eay-code-core --locked --prefix none | grep -E '^(eayui|ratatui|crossterm)'; then exit 1; fi

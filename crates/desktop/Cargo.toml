@@ -1,0 +1,15 @@
+[package]
+name = "eay-code-desktop"
+description = "Desktop app of eay-code"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+# Pinned: eayui changes its API between minor versions. Raise both together.
+eayui-components = "=0.26.0"
+eayui-core = "=0.26.0"
+thiserror = "2.0"
