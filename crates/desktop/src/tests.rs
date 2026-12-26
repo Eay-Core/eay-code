@@ -648,10 +648,12 @@ fn a_terminal_runs_commands_in_the_folder() {
 
     // Ctrl with a letter goes to the program, not to the app.
     window.wait_for_shell();
-    window.ctrl("p");
+    window.ui.press_shortcut("p", ModifiersState::CONTROL);
+    window.settle();
     assert!(matches!(window.ui.app().overlay, Overlay::None));
     // The shell brought back an earlier command. Without a selection, this drops it.
-    window.ctrl("c");
+    window.ui.press_shortcut("c", ModifiersState::CONTROL);
+    window.settle();
     window.ctrl_shift("t");
     assert_eq!(window.ui.app().shells.sessions.len(), 2);
     window.ctrl_shift("p");

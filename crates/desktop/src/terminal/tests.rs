@@ -24,6 +24,7 @@ fn run(folder: &Path, windows: &str, unix: &str) -> Session {
         args: vec![flag.into(), command.into()],
         folder: folder.to_path_buf(),
         line_breaks: false,
+        is_shell: false,
     };
     Session::start(1, launch, (800.0, 400.0), palette(), None).unwrap()
 }
@@ -53,6 +54,24 @@ fn a_program_starts_in_the_folder_and_its_end_is_noticed() {
 
     let mut session = run(dir.path(), "exit 3", "exit 3");
     wait(&mut session, "failure", |s| s.life == Life::Failed(Some(3)));
+}
+
+/// `exit` ends a shell with the result of the last command.
+#[test]
+fn leaving_a_shell_after_a_failed_command_is_not_a_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let launch = Launch::shell(dir.path());
+    let mut session = Session::start(1, launch, (800.0, 400.0), palette(), None).unwrap();
+    wait(&mut session, "prompt", |s| {
+        !s.text().join("").trim().is_empty()
+    });
+    // Shells drop keys that come while they start.
+    std::thread::sleep(Duration::from_secs(1));
+    session.type_text("exit 3");
+    session.key(NamedKey::Enter, ModifiersState::empty());
+    wait(&mut session, "end", |s| s.life != Life::Running);
+    assert_eq!(session.exit_code, Some(3));
+    assert_eq!(session.life, Life::Done);
 }
 
 #[test]

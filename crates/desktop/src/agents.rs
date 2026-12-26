@@ -81,6 +81,7 @@ impl Agent {
             args,
             folder: folder.to_path_buf(),
             line_breaks: self != Self::Eay,
+            is_shell: false,
         }
     }
 }

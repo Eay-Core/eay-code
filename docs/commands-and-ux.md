@@ -69,7 +69,7 @@ A terminal starts PowerShell on Windows and your own shell elsewhere, in the ope
 - While a terminal or agent has the keyboard, `Ctrl` with a letter goes to the program. Shortcuts with `Ctrl+Shift`, and `Ctrl+1` to `Ctrl+9`, still work. On macOS, `Cmd` is for eay-code and `Ctrl` for the program.
 - Drag to select, double-click for a word, three clicks for a line. `Ctrl+C` copies the selection, or stops the program when nothing is selected. `Ctrl+V` pastes.
 - `Shift+PageUp`, `Shift+PageDown` and the wheel scroll back. A click opens a link.
-- The tab closes when its program ends well. After an error it stays, so you can read the message. Closing a tab or the app ends everything that runs in it.
+- The tab closes when its program ends well, or when you leave a shell. After an error it stays, so you can read the message. Closing a tab or the app ends everything that runs in it.
 - Input methods (IME), for example for Japanese, do not work in terminals yet: eayui offers them to its own text fields only.
 
 ### Agents
