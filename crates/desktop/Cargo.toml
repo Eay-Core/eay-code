@@ -9,16 +9,49 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+# The pseudo terminal and the emulator behind the terminal panel.
+alacritty_terminal = { version = "0.26", default-features = false }
 dirs = "5.0"
 # Pinned: eayui changes its API between minor versions. Raise both together.
 eayui-components = "=0.26.0"
 eayui-core = "=0.26.0"
 ignore = "0.4"
 notify = "9.0"
+open = "5.4"
 serde = { version = "1.0", features = ["derive"] }
 serde_json.workspace = true
 thiserror = "2.0"
 trash = "5.4"
+# Syntax colours. The same grammars and versions as `eay-codemap` in eay-core.
+tree-sitter = "0.25"
+tree-sitter-bash = "0.25"
+tree-sitter-c = "0.24"
+tree-sitter-cpp = "0.23"
+tree-sitter-css = "0.25"
+tree-sitter-dart = "0.3"
+tree-sitter-go = "0.25"
+tree-sitter-html = "0.23"
+tree-sitter-java = "0.23"
+tree-sitter-javascript = "0.25"
+tree-sitter-json = "0.24"
+tree-sitter-md = "0.5"
+tree-sitter-php = "0.24"
+tree-sitter-python = "0.25"
+tree-sitter-rust = "0.24"
+tree-sitter-toml-ng = "0.7"
+tree-sitter-typescript = "0.23"
+tree-sitter-yaml = "0.7"
+unicode-segmentation = "1.12"
+unicode-width = "0.2"
+which = "8.0"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }
 
 [dev-dependencies]
 dunce = "1.0"

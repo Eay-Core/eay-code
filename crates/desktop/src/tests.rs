@@ -9,7 +9,9 @@ use std::time::{Duration, Instant};
 use eayui_core::app::TestHarness;
 use eayui_core::{AccessRole, EayApp, ModifiersState, NamedKey};
 
-use crate::app::{Content, DesktopApp};
+use crate::agents::Agent;
+use crate::app::DesktopApp;
+use crate::commands::Panel;
 use crate::overlay::Overlay;
 use crate::store::{Saved, ThemeChoice};
 
@@ -51,10 +53,36 @@ impl Window {
             if done(self) {
                 break;
             }
-            assert!(started.elapsed() < Duration::from_secs(20), "no {what}");
+            assert!(
+                started.elapsed() < Duration::from_secs(20),
+                "no {what}, the terminal shows:\n{}",
+                terminal_text(self, Panel::Terminal)
+            );
             std::thread::sleep(Duration::from_millis(5));
         }
         self.ui.render();
+    }
+
+    /// Waits until the shell has nothing more to say. It drops keys that come too early.
+    fn wait_for_shell(&mut self) {
+        let started = Instant::now();
+        let mut last = (String::new(), Instant::now());
+        loop {
+            assert!(
+                started.elapsed() < Duration::from_secs(20),
+                "the shell keeps writing:\n{}",
+                last.0
+            );
+            self.ui.deliver_messages();
+            self.ui.render();
+            let text = terminal_text(self, Panel::Terminal);
+            if text != last.0 {
+                last = (text, Instant::now());
+            } else if last.1.elapsed() > Duration::from_millis(700) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     fn settle(&mut self) {
@@ -91,6 +119,19 @@ impl Window {
         self.ui.texts().iter().any(|shown| shown == text)
     }
 
+    /// The text of the open file.
+    fn code(&self) -> String {
+        let tab = self.ui.app().active_tab();
+        let document = tab.and_then(|tab| tab.document());
+        document.map_or_else(String::new, |document| document.text.lines().join("\n"))
+    }
+
+    fn open_file(&mut self, name: &str) {
+        self.ctrl("p");
+        self.write(name);
+        self.key(NamedKey::Enter);
+    }
+
     fn tree(&self) -> Vec<String> {
         let rows = self.ui.app().tree.rows();
         rows.iter().map(|row| row.name.clone()).collect()
@@ -125,7 +166,7 @@ fn files_open_with_the_keyboard_only() {
     window.key(NamedKey::ArrowDown);
     window.key(NamedKey::Enter);
     assert_eq!(window.tabs(), ["main.rs"]);
-    assert!(window.shows("fn main() {}"));
+    assert!(window.code().starts_with("fn main() {}"));
     window.ctrl("w");
     assert_eq!(window.tabs(), [""; 0]);
 }
@@ -141,10 +182,10 @@ fn files_open_with_the_mouse() {
     assert!(window.ui.click("notes.txt"));
     window.settle();
     assert_eq!(window.tabs(), ["main.rs", "notes.txt"]);
-    assert!(window.shows("remember the milk"));
+    assert!(window.code().starts_with("remember the milk"));
     assert!(window.ui.click("Close main.rs"));
     assert_eq!(window.tabs(), ["notes.txt"]);
-    assert!(window.shows("remember the milk"));
+    assert!(window.code().starts_with("remember the milk"));
 }
 
 #[test]
@@ -255,10 +296,7 @@ fn changes_on_disk_show_up() {
     window.wait("new file in the tree", |w| {
         w.tree().contains(&"new.txt".into())
     });
-    window.wait(
-        "new text",
-        |w| matches!(&w.ui.app().tabs[0].content, Content::Lines(lines) if lines[0] == "buy bread"),
-    );
+    window.wait("new text", |w| w.code().starts_with("buy bread"));
     fs::remove_file(root.join("new.txt")).unwrap();
     window.wait("removal from the tree", |w| {
         !w.tree().contains(&"new.txt".into())
@@ -285,7 +323,7 @@ fn everything_is_remembered_per_folder() {
 
     let mut window = Window::open(&root(&dir), Some(store.clone()));
     assert_eq!(window.tabs(), ["main.rs"]);
-    assert!(window.shows("fn main() {}"));
+    assert!(window.code().starts_with("fn main() {}"));
     assert_eq!(window.tree(), ["src", "main.rs", "notes.txt"]);
     assert!(!window.shows("Terminal"));
     let saved = Saved::load(&store);
@@ -345,13 +383,186 @@ fn page_keys_scroll_the_open_file_by_one_page() {
         .send(eayui_core::app::InputEvent::PointerMove { x: 600.0, y: 200.0 });
     let id = crate::view::editor_scroll(&root.join("long.txt"));
     window.key(NamedKey::PageDown);
-    let page = window.ui.arena().scroll_offset(id);
-    assert!(page > 100.0 && page < 520.0, "{page}");
-    window.key(NamedKey::End);
+    let line = |w: &Window| {
+        let document = w.ui.app().active_tab().unwrap().document();
+        document.unwrap().text.selection.head.line
+    };
+    let page = line(&window);
+    assert!(page > 5 && page < 28, "{page}");
+    assert!(window.ui.arena().scroll_offset(id) < 40.0);
+    window.key(NamedKey::PageDown);
+    assert_eq!(line(&window), 2 * page);
+    window
+        .ui
+        .press_key_with(NamedKey::End, ModifiersState::CONTROL);
+    window.settle();
     window.ui.advance(2.0);
-    assert!(window.shows("line 1000"));
-    window.key(NamedKey::Home);
+    assert!(window.shows("1000"));
+    window
+        .ui
+        .press_key_with(NamedKey::Home, ModifiersState::CONTROL);
+    window.settle();
     assert_eq!(window.ui.arena().scroll_offset(id), 0.0);
+}
+
+#[test]
+fn a_file_is_edited_and_saved() {
+    let dir = sample();
+    let root = root(&dir);
+    fs::write(root.join("win.txt"), "one\r\ntwo\r\n").unwrap();
+    let mut window = Window::open(&root, None);
+    window.open_file("win");
+    window.ui.type_text("first ");
+    window.key(NamedKey::End);
+    window.key(NamedKey::Enter);
+    window.ui.type_text("new");
+    window.ui.render();
+    assert_eq!(window.code(), "first one\nnew\ntwo\n");
+    let unsaved = window
+        .ui
+        .find_by_role_and_label(AccessRole::Tab, "win.txt, unsaved");
+    assert!(unsaved.is_some());
+    window.ctrl("s");
+    let saved = fs::read_to_string(root.join("win.txt")).unwrap();
+    assert_eq!(saved, "first one\r\nnew\r\ntwo\r\n");
+    assert!(!window.ui.app().tabs[0].is_changed());
+}
+
+#[test]
+fn closing_a_tab_with_unsaved_edits_asks_first() {
+    let dir = sample();
+    let root = root(&dir);
+    let mut window = Window::open(&root, None);
+    window.open_file("notes");
+    window.ui.type_text("do not ");
+    window.ctrl("w");
+    assert_eq!(window.tabs(), ["notes.txt"]);
+    window.key(NamedKey::Escape);
+    window.ctrl("w");
+    assert!(window.ui.click("Save"));
+    window.settle();
+    assert_eq!(window.tabs(), [""; 0]);
+    let saved = || fs::read_to_string(root.join("notes.txt")).unwrap();
+    assert_eq!(saved(), "do not remember the milk\n");
+
+    window.open_file("notes");
+    window.ui.type_text("x");
+    window.ctrl("w");
+    assert!(window.ui.click("Don't save"));
+    window.settle();
+    assert_eq!(window.tabs(), [""; 0]);
+    assert_eq!(saved(), "do not remember the milk\n");
+}
+
+#[test]
+fn edits_of_someone_else_do_not_replace_mine() {
+    let dir = sample();
+    let root = root(&dir);
+    let notes = root.join("notes.txt");
+    let mut window = Window::open(&root, None);
+    window.open_file("notes");
+    window.ui.type_text("mine ");
+    fs::write(&notes, "theirs\n").unwrap();
+    window.wait("question", |w| {
+        w.ui.app().tabs[0].document().unwrap().conflict.is_some()
+    });
+    window.ctrl("s");
+    assert_eq!(fs::read_to_string(&notes).unwrap(), "theirs\n");
+    assert!(window.ui.click("Keep my edits"));
+    window.ctrl("s");
+    assert_eq!(
+        fs::read_to_string(&notes).unwrap(),
+        "mine remember the milk\n"
+    );
+}
+
+#[test]
+fn unsaved_edits_come_back_after_the_window_closed() {
+    let (dir, home) = (sample(), tempfile::tempdir().unwrap());
+    let store = home.path().join("desktop.json");
+    let mut window = Window::open(&root(&dir), Some(store.clone()));
+    window.open_file("notes");
+    window.ui.type_text("always ");
+    drop(window);
+    let mut window = Window::open(&root(&dir), Some(store.clone()));
+    assert_eq!(window.code(), "always remember the milk\n");
+    assert!(window.ui.app().tabs[0].is_changed());
+    window.ctrl_shift("s");
+    drop(window);
+    let drafts = fs::read_dir(home.path().join("drafts")).unwrap();
+    assert_eq!(drafts.count(), 0);
+}
+
+#[test]
+fn text_is_found_and_replaced() {
+    let dir = sample();
+    let root = root(&dir);
+    fs::write(root.join("find.txt"), "cat Cat\ndog cat\n").unwrap();
+    let mut window = Window::open(&root, None);
+    window.open_file("find");
+    window.ctrl(if cfg!(target_os = "macos") { "f" } else { "h" });
+    window.write("cat");
+    assert!(window.shows("3 matches"));
+    window.key(NamedKey::Enter);
+    assert!(window.shows("1 of 3"));
+    window.command("Find: match case");
+    assert!(window.shows("1 of 2"));
+    window.ui.app_mut().find.new = "cow".into();
+    window.command("Replace this match");
+    assert_eq!(window.code(), "cow Cat\ndog cat\n");
+    window.command("Find: match case");
+    window.command("Replace all matches");
+    assert_eq!(window.code(), "cow cow\ndog cow\n");
+}
+
+#[test]
+fn a_search_in_the_folder_opens_the_place() {
+    let dir = sample();
+    let mut window = Window::open(&root(&dir), None);
+    window.ctrl_shift("f");
+    window.write("the milk");
+    assert!(window.shows("notes.txt:1"));
+    window.key(NamedKey::Enter);
+    window.ui.render();
+    assert_eq!(window.tabs(), ["notes.txt"]);
+    let document = window.ui.app().tabs[0].document().unwrap();
+    assert_eq!(document.text.selected(), "the milk");
+}
+
+#[test]
+fn ten_thousand_lines_stay_smooth() {
+    let dir = sample();
+    let root = root(&dir);
+    let code: String = (0..10_000)
+        .map(|n| format!("fn number_{n}() -> u32 {{ let x = \"{n}\"; {n} }} // end\n"))
+        .collect();
+    fs::write(root.join("long.rs"), code).unwrap();
+    let mut window = Window::open(&root, None);
+    window.open_file("long.rs");
+    type Step = fn(&mut Window);
+    let steps: [(&str, Step); 4] = [
+        ("page down", |w| w.ui.press_key(NamedKey::PageDown)),
+        ("type", |w| w.ui.type_text("x")),
+        ("scroll", |w| {
+            w.ui.scroll(600.0, 200.0, 0.0, -300.0);
+        }),
+        ("draw", |w| w.ui.render()),
+    ];
+    let mut times = [const { Vec::new() }; 4];
+    for _ in 0..20 {
+        for ((_, step), times) in steps.iter().zip(&mut times) {
+            let started = Instant::now();
+            step(&mut window);
+            times.push(started.elapsed());
+        }
+    }
+    for ((name, _), mut times) in steps.into_iter().zip(times) {
+        times.sort();
+        // Other programs can hold up a single step, but not half of them.
+        let usual = times[times.len() / 2];
+        println!("{name} in 10,000 lines: {usual:?}");
+        assert!(usual < Duration::from_millis(150), "{name}: {usual:?}");
+    }
 }
 
 /// The window thread never waits for the disk, and draws only the rows in view.
@@ -410,4 +621,88 @@ fn fifty_thousand_files_do_not_freeze_the_window() {
     println!("slowest step on the window thread: {slowest:?}");
     // Generous, because tests run unoptimised and next to each other.
     assert!(slowest < Duration::from_secs(1), "{slowest:?}");
+}
+
+/// What a panel's terminal shows.
+fn terminal_text(window: &Window, panel: Panel) -> String {
+    let session = window.ui.app().group(panel).current();
+    session.map_or_else(String::new, |session| session.text().join("\n"))
+}
+
+#[test]
+fn a_terminal_runs_commands_in_the_folder() {
+    let dir = sample();
+    let mut window = Window::open(&root(&dir), None);
+    window.ctrl_shift("j");
+    window.wait("prompt", |w| {
+        !terminal_text(w, Panel::Terminal).trim().is_empty()
+    });
+    window.write("ls src");
+    window.key(NamedKey::Enter);
+    window.wait("file list", |w| {
+        terminal_text(w, Panel::Terminal).contains("main.rs")
+    });
+    window.wait("drawn text", |w| {
+        w.ui.texts().iter().any(|text| text.contains("ls"))
+    });
+
+    // Ctrl with a letter goes to the program, not to the app.
+    window.wait_for_shell();
+    window.ui.press_shortcut("p", ModifiersState::CONTROL);
+    window.settle();
+    assert!(matches!(window.ui.app().overlay, Overlay::None));
+    // The shell brought back an earlier command. Without a selection, this drops it.
+    window.ui.press_shortcut("c", ModifiersState::CONTROL);
+    window.settle();
+    window.ctrl_shift("t");
+    assert_eq!(window.ui.app().shells.sessions.len(), 2);
+    window.ctrl_shift("p");
+    assert!(!matches!(window.ui.app().overlay, Overlay::None));
+    window.key(NamedKey::Escape);
+    window.command("Close terminal");
+    assert_eq!(window.ui.app().shells.sessions.len(), 1);
+
+    // A program that ends well takes its tab with it.
+    window.command("Go to terminal");
+    window.wait_for_shell();
+    window.write("exit");
+    window.key(NamedKey::Enter);
+    window.wait("closed tab", |w| w.ui.app().shells.sessions.is_empty());
+    assert!(window.ui.click("Open a terminal"));
+    assert_eq!(window.ui.app().shells.sessions.len(), 1);
+}
+
+#[test]
+fn a_smaller_panel_gives_the_program_fewer_columns() {
+    let dir = sample();
+    let mut window = Window::open(&root(&dir), None);
+    window.ctrl_shift("j");
+    let columns = |w: &Window| w.ui.app().shells.current().unwrap().columns();
+    let before = columns(&window);
+    window.command("Show or hide agents");
+    let wide = columns(&window);
+    assert!(wide > before);
+    window.command("Show or hide agents");
+    assert_eq!(columns(&window), before);
+}
+
+#[test]
+fn a_missing_agent_says_how_to_install_it() {
+    let dir = sample();
+    let mut window = Window::open(&root(&dir), None);
+    window.ui.app_mut().found_agents = Some([None, None, None]);
+    window.ui.render();
+    assert!(window.shows("Not installed on this computer."));
+    assert!(window.shows("How to install"));
+}
+
+#[test]
+fn the_default_agent_is_remembered() {
+    let dir = sample();
+    let store = dir.path().join("store.json");
+    let mut window = Window::open(&root(&dir), Some(store.clone()));
+    window.command("Default agent: Codex");
+    drop(window);
+    let window = Window::open(&root(&dir), Some(store));
+    assert_eq!(window.ui.app().default_agent, Agent::Codex);
 }
