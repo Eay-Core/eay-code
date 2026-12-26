@@ -109,7 +109,7 @@ pub fn load(path: &Path) -> io::Result<Loaded> {
 
 fn decode(bytes: &[u8]) -> Option<(String, Encoding)> {
     let wide = |bytes: &[u8], read: fn([u8; 2]) -> u16| {
-        let units = bytes.chunks_exact(2).map(|pair| read([pair[0], pair[1]]));
+        let units = bytes.as_chunks::<2>().0.iter().map(|pair| read(*pair));
         let text = char::decode_utf16(units)
             .collect::<Result<String, _>>()
             .ok();
