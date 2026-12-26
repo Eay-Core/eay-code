@@ -49,6 +49,9 @@ pub struct Launch {
     pub folder: PathBuf,
     /// Shift+Enter types a line break. Claude Code and Codex know it, shells do not.
     pub line_breaks: bool,
+    /// A shell that the user leaves ends with the result of the last command, which says nothing
+    /// about the shell itself.
+    pub is_shell: bool,
 }
 
 impl Launch {
@@ -68,6 +71,7 @@ impl Launch {
             ),
             program,
             folder: folder.to_path_buf(),
+            is_shell: true,
             ..Self::default()
         }
     }
@@ -196,6 +200,8 @@ pub struct Session {
     press: Option<Press>,
     scroll: ScrollState,
     exit_code: Option<i32>,
+    /// The user has typed something.
+    typed: bool,
     /// Text that the program asks to copy.
     pub copied: Option<String>,
     /// Ends what is left of the program when the session goes.
@@ -258,6 +264,7 @@ impl Session {
             press: None,
             scroll: ScrollState::default(),
             exit_code: None,
+            typed: false,
             copied: None,
             #[cfg(windows)]
             _job: job,
@@ -290,6 +297,7 @@ impl Session {
 
     /// What the user types goes to the program, and shows the newest output.
     fn type_bytes(&mut self, bytes: Vec<u8>) {
+        self.typed = true;
         {
             let mut term = self.term.lock();
             term.scroll_display(Scroll::Bottom);
@@ -371,6 +379,7 @@ impl Session {
                 Event::Exit => {
                     self.life = match self.exit_code {
                         Some(0) => Life::Done,
+                        Some(_) if self.launch.is_shell && self.typed => Life::Done,
                         code => Life::Failed(code),
                     };
                     self.look_again();
