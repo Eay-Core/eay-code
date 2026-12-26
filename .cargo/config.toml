@@ -1,0 +1,3 @@
+[alias]
+# Runs the desktop app, and rebuilds and reopens it when the code changes.
+dev = "run --quiet --package eay-code-dev --"

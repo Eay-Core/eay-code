@@ -79,6 +79,8 @@ eay-code/
 │           ├── commands.rs     Every action with its name and shortcut
 │           ├── tree.rs         File tree: open folders, rows, selection
 │           ├── files.rs        Lists, reads, searches, creates, renames and trashes files
+│           ├── editor/         Text and undo, reading and saving, syntax colours, drawing
+│           ├── drafts.rs       Keeps unsaved edits for the next start
 │           ├── jobs.rs         Runs slow file work on other threads
 │           ├── watch.rs        Reports changes on disk
 │           ├── store.rs        Remembers theme, recent folders and the state of each window
@@ -87,6 +89,12 @@ eay-code/
 ```
 
 The `desktop` feature is on by default. `cargo build --no-default-features` leaves out `crates/desktop`, and with it the GPU stack.
+
+Terminals and agents are the same thing: `terminal/` runs a program in a pseudo terminal and understands its output with `alacritty_terminal`. That happens on a thread for each terminal. The window copies what is visible once per frame, however fast the output is. eay-code draws the cells itself. This can move to eayui when another app needs it.
+
+`editor/` draws the open file the same way: only the lines in view, split into coloured pieces. The colours come from tree-sitter, with the grammars that `eay-codemap` uses. An edit moves the old colours along at once, and the file is parsed again in the background. A file is saved only if it is still the one that was read. Otherwise the window asks which version to keep.
+
+`agents.rs` knows where the agents are installed and which arguments start them. It has no access to their settings.
 
 The desktop window never lists, reads or searches files on its own thread. `jobs.rs` does that in the background and wakes the window when a result is ready, and only the rows in view are drawn. A test opens a folder with 50,000 files to keep it that way.
 
